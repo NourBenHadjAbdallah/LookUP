@@ -16,7 +16,13 @@
         "siem",
         "grc",
         "iso 27001",
-        "security"
+        "security",
+        "security analyst",
+        "security engineer",
+        "appsec",
+        "application security",
+        "vulnerability",
+        "threat"
       ]
     },
     "Blockchain / Web3": {
@@ -28,7 +34,10 @@
         "smart contract",
         "crypto",
         "defi",
-        "dapp"
+        "dapp",
+        "smart contracts",
+        "ethereum",
+        "evm"
       ]
     },
     "Web development": {
@@ -69,7 +78,23 @@
         "developpeuse informatique",
         "developpeur logiciel",
         "stage ingenieur full",
-        "ingenieur developpement web"
+        "ingenieur developpement web",
+        "software engineer",
+        "software developer",
+        "web engineer",
+        "javascript developer",
+        "typescript developer",
+        "react developer",
+        "node.js developer",
+        "node developer",
+        "python developer",
+        "php developer",
+        "java developer",
+        "django developer",
+        "laravel developer",
+        "junior developer",
+        "junior engineer",
+        "graduate developer"
       ]
     },
     "Network / Systems": {
@@ -89,7 +114,15 @@
         "network",
         "sysadmin",
         "infrastructure it",
-        "admin sys"
+        "admin sys",
+        "system administrator",
+        "systems administrator",
+        "systems engineer",
+        "devops",
+        "site reliability",
+        "cloud engineer",
+        "infrastructure engineer",
+        "it administrator"
       ]
     },
     "IT support / Helpdesk": {
@@ -121,7 +154,14 @@
         "it supervisor",
         "support n1",
         "support n2",
-        "support niveau"
+        "support niveau",
+        "technical support",
+        "support engineer",
+        "support specialist",
+        "desktop support",
+        "it technician",
+        "it specialist",
+        "service desk engineer"
       ]
     }
   },
@@ -159,7 +199,16 @@
     "charge e d affaires",
     "charge d affaires",
     "ingenieur d affaires",
-    "prospection"
+    "prospection",
+    "principal",
+    "staff ",
+    "director",
+    "vp ",
+    "account executive",
+    "sales",
+    "content creator",
+    "content reviewer",
+    "customer service representative"
   ],
   "levelBonus": {
     "points": 25,
@@ -245,5 +294,6 @@
     "cybersécurité",
     "sécurité informatique",
     "blockchain"
-  ]
+  ],
+  "maxRemoteAbroadPerDay": 10
 }

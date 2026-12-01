@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * Tunisia job alert — daily digest sent to Telegram. No AI, no paid API, no dependencies.
+ * Tunisia job alert — daily digest sent to Telegram, with an Excel file. No AI, no paid API.
  *
- * 1. Reads new postings from Tanitjobs (its public sitemap: one request lists every open job)
- *    and Keejob (its public search pages).
+ * 1. Reads new postings from Tanitjobs (its public sitemap: one request lists every open job),
+ *    Keejob (public search pages), TunisieTravail (RSS feed) and the remote-only boards Remotive,
+ *    RemoteOK, Himalayas and Jobicy (their official public APIs).
+ *    Rule: a job outside Tunisia is kept only if it is remote AND open to someone living in Tunisia.
  * 2. Keeps titles that match the categories in config.json, drops senior / off-topic titles.
  * 3. Opens only the matching postings to check: still open? years of experience? city? deadline?
  * 4. Scores them (category + internship/junior + your skills + location) and sends a Telegram message.
@@ -72,9 +74,9 @@ async function get(url) {
 // ---------- state ----------
 
 function loadState() {
-  if (!existsSync(STATE_FILE)) return { tanitjobs: [], keejob: {}, sent: {} };
+  if (!existsSync(STATE_FILE)) return { tanitjobs: [], keejob: {}, other: {}, sent: {} };
   const s = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
-  return { tanitjobs: s.tanitjobs || [], keejob: s.keejob || {}, sent: s.sent || {} };
+  return { tanitjobs: s.tanitjobs || [], keejob: s.keejob || {}, other: s.other || {}, sent: s.sent || {} };
 }
 const FIRST_RUN_DAYS = CONFIG.firstRunDays ?? 30;
 const FIRST_RUN_MAX = CONFIG.firstRunMaxJobs ?? 40;
@@ -82,10 +84,11 @@ const FIRST_RUN_MAX = CONFIG.firstRunMaxJobs ?? 40;
 // One fingerprint per real job, whatever site or ID it comes with: the same posting is often on
 // Tanitjobs and Keejob, and employers re-post the same job under a new ID.
 function fingerprint(job) {
-  const title = fold(job.title)
-    .replace(/ h f | f h | h f x | m f /g, ' ')        // gender tags
-    .replace(/ (cdi|cdd|sivp|civp|stage|pfe) /g, ' ')  // contract words differ between sites
-    .replace(/\s+/g, ' ').trim().split(' ').slice(0, 8).join(' ');
+  // Drop gender tags, contract words and small words, which vary between copies of the same job
+  // ("CDI ou CIVP" vs "CDI / CIVP"), then compare the first 6 meaningful words.
+  const NOISE = new Set(['h', 'f', 'x', 'm', 'cdi', 'cdd', 'sivp', 'civp', 'stage', 'pfe', 'ou', 'et', 'de', 'des', 'du', 'la', 'le', 'les',
+    'en', 'a', 'au', 'aux', 'pour', 'avec', 'sur', 'd', 'l', 'un', 'une', 'and', 'or', 'the', 'of', 'for', 'with', 'in', 'ne', 'se', 'e']);
+  const title = fold(job.title).trim().split(' ').filter(w => w && !NOISE.has(w)).slice(0, 6).join(' ');
   const company = fold(job.company).replace(/ (sarl|suarl|sa|tunisie|tunisia|group|groupe) /g, ' ').trim();
   return title + ' @ ' + (/anonyme|confidentiel/.test(company) ? '' : company);
 }
@@ -114,6 +117,8 @@ function yearsRequired(text) {
     / experience (?:professionnelle )?(?:minimum |min )?(?:de |d au moins )?(\d{1,2}) ans? /,
     / (?:minimum|au moins) (\d{1,2}) ans? /,
     / (\d{1,2}) ? ?(?:years|yrs) (?:of )?(?:experience|exp) /,
+    / (\d{1,2}) ?\+ ?(?:years|yrs|ans) /,                       // "3+ years", "5+ ans"
+    / (?:at least|minimum of|minimum) (\d{1,2}) (?:years|yrs) /,
   ];
   for (const re of pats) { const m = f.match(re); if (m) return Number(m[1]); }
   return null;
@@ -135,6 +140,103 @@ function score(job) {
   if (job.years != null && job.years >= 2) { s -= 10; reasons.push(`asks ${job.years}y exp`); }
   else if (job.years === 1) reasons.push('asks 1y exp');
   return { score: Math.max(0, Math.min(100, s)), reasons };
+}
+
+// ---------- location rules: in Tunisia, or remote and open to someone in Tunisia ----------
+
+const TN_PLACES = ['tunisie', 'tunisia', 'tunis', 'ariana', 'ben arous', 'manouba', 'nabeul', 'hammamet', 'zaghouan', 'bizerte', 'beja',
+  'jendouba', 'kef', 'siliana', 'sousse', 'monastir', 'mahdia', 'sfax', 'kairouan', 'kasserine', 'sidi bouzid', 'gabes', 'medenine',
+  'djerba', 'tataouine', 'gafsa', 'tozeur', 'kebili', 'lac', 'charguia', 'el ghazala', 'ghazala', 'la marsa', 'marsa', 'carthage',
+  'la soukra', 'soukra', 'aouina', 'ennasr', 'menzah', 'manar', 'montplaisir', 'centre urbain nord', 'megrine', 'rades', 'mourouj',
+  'fouchana', 'ksar hellal', 'moknine', 'msaken', 'kalaa', 'enfidha', 'grombalia', 'korba', 'kelibia', 'sahline', 'khzema', 'sahloul',
+  'hammam sousse', 'zarzis', 'bab bhar', 'lafayette', 'mutuelleville', 'belvedere', 'el aouina', 'technopole', 'mornag', 'le kram', 'kram'];
+// Remote WORK, not remote support: "support a distance" (helping customers remotely) must not count.
+const REMOTE_WORDS = ['teletravail', 'remote', 'full remote', '100 remote', 'telecommute', 'work from home', 'distanciel'];
+const REMOTE_IN_TEXT = ['teletravail', 'full remote', '100 remote', 'fully remote', 'remote position', 'remote role', 'travail a distance', 'poste a distance', 'en distanciel', 'work from home', '100 teletravail'];
+const GEO_OK = ['worldwide', 'anywhere', 'global', 'international', 'emea', 'africa', 'afrique', 'mena', 'middle east', 'north africa',
+  'tunisia', 'tunisie', 'maghreb', 'utc+1', 'utc 1', 'cet', 'all countries', 'any location', 'everywhere'];
+
+const isTunisian = loc => TN_PLACES.some(p => has(fold(loc), p));
+// Remote if the title/location says so, or the description clearly says the WORK is remote.
+const isRemote = (titleAndPlace, text = '') => REMOTE_WORDS.some(w => has(fold(titleAndPlace), w)) || REMOTE_IN_TEXT.some(w => has(fold(text), w));
+
+// For remote boards: is the job open to a candidate living in Tunisia?
+function remoteOpenToTunisia(geo) {
+  const g = fold(geo).trim();
+  if (!g || /^(remote|anywhere|worldwide)$/.test(g)) return { ok: true, note: g ? '' : 'location not specified' };
+  if (GEO_OK.some(w => has(' ' + g + ' ', w))) return { ok: true, note: '' };
+  return { ok: false, note: geo }; // e.g. "USA only", "Europe", "UK", "Germany"
+}
+
+// ---------- extra sources: Tunisian board + remote-only boards (official public feeds / APIs) ----------
+
+const seenOther = (state, key) => !!state.other[key];
+const markOther = (state, key) => { state.other[key] = today; };
+
+async function tunisieTravail(state, report) {
+  const xml = await get('https://www.tunisietravail.net/feed/');
+  const items = xml.split('<item>').slice(1);
+  let fresh = 0; const out = [];
+  for (const it of items) {
+    const link = decodeEntities((it.match(/<link>([^<]+)<\/link>/) || [])[1] || '').trim();
+    const id = (link.match(/-(\d+)\/?$/) || [])[1] || link;
+    const key = 'tt:' + id;
+    if (!link || seenOther(state, key)) continue;
+    markOther(state, key); fresh++;
+    const rawTitle = decodeEntities((it.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+    const m = rawTitle.match(/^(.*?)\s+(?:recrute|is hiring|cherche|recherche)\s+(.*)$/i);
+    const company = m ? m[1].trim() : '';
+    const title = m ? m[2].trim() : rawTitle;
+    const category = classify(title);
+    if (!category) continue;
+    const cats = [...it.matchAll(/<category><!\[CDATA\[([^\]]*)\]\]><\/category>/g)].map(x => x[1]);
+    const text = htmlToText(((it.match(/<content:encoded><!\[CDATA\[([\s\S]*?)\]\]><\/content:encoded>/) || [])[1]) || ((it.match(/<description><!\[CDATA\[([\s\S]*?)\]\]>/) || [])[1]) || '');
+    const places = cats.filter(c => !/offres d|pays|^[A-Z][a-z]+ \/|consult|technicien|ingenieur/i.test(c));
+    const location = places.filter(c => c.length < 30).slice(-3).join(', ');
+    out.push({ source: 'TunisieTravail', key, url: link, title, category, company, location,
+      remote: isRemote(title + ' ' + location, text.slice(0, 1500)), contract: '', validThrough: null, text: text.slice(0, 6000), years: yearsRequired(text),
+      inTunisia: cats.some(c => /^tunisie$/i.test(c)) || isTunisian(location) });
+  }
+  report.tunisietravail = { listed: items.length, new: fresh };
+  return out;
+}
+
+// Remote boards: only remote by definition; each job must still be open to someone in Tunisia.
+function remoteJob(source, id, { url, title, company, geo, text, date, level }) {
+  const category = classify(title);
+  if (!category) return null;
+  if (level && /senior|lead|principal|staff|manager|director|executive|head/i.test(level)) return null;
+  const g = remoteOpenToTunisia(geo);
+  if (!g.ok) return null;
+  const junior = level && /entry|junior|intern|graduate|trainee/i.test(level);
+  return { source, key: source.toLowerCase() + ':' + id, url, title: junior && !/junior|intern|entry/i.test(title) ? title + ' (entry level)' : title,
+    category, company, location: 'Remote' + (geo ? ' · ' + geo : '') + (g.note && !geo ? ' · location not specified' : ''),
+    remote: true, inTunisia: false, contract: '', validThrough: null, text: htmlToText(text).slice(0, 6000), years: yearsRequired(htmlToText(text)), date };
+}
+
+async function remoteBoards(state, report) {
+  const out = []; const counts = {};
+  const add = j => { if (!j || seenOther(state, j.key)) return; markOther(state, j.key); counts[j.source] = (counts[j.source] || 0) + 1; out.push(j); };
+  const tryJson = async (name, url) => { try { await sleep(PAUSE_MS); return JSON.parse(await get(url)); } catch (e) { report.errors.push(`${name}: ${e.message}`); return null; } };
+
+  for (const cat of ['software-dev', 'devops']) {
+    const r = await tryJson('Remotive', `https://remotive.com/api/remote-jobs?category=${cat}&limit=100`);
+    for (const j of r?.jobs || []) add(remoteJob('Remotive', j.id, { url: j.url, title: j.title, company: j.company_name, geo: j.candidate_required_location, text: j.description, date: j.publication_date }));
+  }
+  const ro = await tryJson('RemoteOK', 'https://remoteok.com/api');
+  for (const j of (ro || []).slice(1)) add(remoteJob('RemoteOK', j.id, { url: j.url, title: j.position, company: j.company, geo: j.location, text: j.description, date: j.date }));
+  for (let offset = 0; offset < 200; offset += 20) {
+    const hi = await tryJson('Himalayas', `https://himalayas.app/jobs/api?limit=20&offset=${offset}`);
+    if (!hi?.jobs?.length) break;
+    for (const j of hi.jobs) add(remoteJob('Himalayas', j.guid || j.applicationLink, { url: j.applicationLink || j.guid, title: j.title, company: j.companyName,
+    geo: (j.locationRestrictions || []).length > 12 ? (j.locationRestrictions.some(c => /tunisia/i.test(c)) ? 'many countries incl. Tunisia' : (j.locationRestrictions || []).join(', ')) : (j.locationRestrictions || []).join(', '), text: j.description || j.excerpt, date: j.pubDate, level: [].concat(j.seniority || []).join(' ') }));
+  }
+  for (const ind of ['dev', 'engineering', 'technical-support', 'data-science']) {
+    const jc = await tryJson('Jobicy', `https://jobicy.com/api/v2/remote-jobs?count=50&industry=${ind}`);
+    for (const j of jc?.jobs || []) add(remoteJob('Jobicy', j.id, { url: j.url, title: j.jobTitle, company: j.companyName, geo: j.jobGeo, text: j.jobDescription || j.jobExcerpt, date: j.pubDate, level: j.jobLevel }));
+  }
+  report.remote = counts;
+  return out;
 }
 
 // ---------- sources ----------
@@ -180,6 +282,8 @@ async function tanitjobs(state, report) {
       contract: String(ld.employmentType || '').replace(/FULL_TIME/g, 'full-time').replace(/INTERN/g, 'internship').replace(/TEMPORARY/g, 'temporary').replace(/,/g, ', ').toLowerCase(),
       validThrough: ld.validThrough ? ld.validThrough.slice(0, 10) : null,
       text: body, years: fieldYears != null ? fieldYears : yearsRequired(body),
+      remote: /TELECOMMUTE/i.test(ld.jobLocationType || '') || isRemote(title + ' ' + (ld.jobLocation?.address?.addressLocality || ''), body.slice(0, 1500)),
+      inTunisia: /^(tn|tunisie|tunisia)$/i.test(String(ld.jobLocation?.address?.addressCountry || '').trim()) || isTunisian(ld.jobLocation?.address?.addressLocality || title),
     });
   }
   state.tanitjobs = entries.map(e => e.id); // keep only ids still listed, so the file stays small
@@ -225,6 +329,8 @@ async function keejob(state, report) {
       source: 'Keejob', key: 'kj:' + c.id, url: c.url, title: c.title, category, company: c.company,
       location: c.location, contract: [c.contract, c.pay].filter(Boolean).join(' · '), validThrough: null,
       text: body, years: yearsRequired(body),
+      remote: isRemote(c.title + ' ' + c.location, body.slice(0, 1500)),
+      inTunisia: !c.location || isTunisian(c.location), // Keejob is a Tunisian board; a blank city means Tunisia
     });
   }
   for (const [id, d] of Object.entries(state.keejob)) if (daysBetween(d, today) > 60) delete state.keejob[id];
@@ -233,25 +339,42 @@ async function keejob(state, report) {
 
 // ---------- message ----------
 
+const CAT_ICON = { 'Cybersecurity': '🔐', 'Blockchain / Web3': '⛓️', 'Web development': '💻', 'Network / Systems': '🌐', 'IT support / Helpdesk': '🛠️' };
+const CAT_ORDER = Object.keys(CONFIG.categories);
 function stars(s) { return s >= 70 ? '⭐⭐⭐' : s >= 55 ? '⭐⭐' : '⭐'; }
 function fmtDate(d) { return d ? d.slice(8, 10) + '/' + d.slice(5, 7) : ''; }
+const groupJobs = jobs => CAT_ORDER.map(name => ({ name, jobs: jobs.filter(j => j.category.name === name).sort((a, b) => b.score - a.score) })).filter(g => g.jobs.length);
 
 function buildMessages(jobs, closing, report) {
   const lines = []; // { text, keys } — keys = jobs carried by that piece of text
+  const groups = groupJobs(jobs);
+  const summary = groups.map(g => `${CAT_ICON[g.name] || '•'} ${g.name}: ${g.jobs.length}`).join('\n');
   const head = `🇹🇳 <b>Job alert · ${fmtDate(today)}/${today.slice(0, 4)}</b>\n` + (FIRST_RUN
     ? `👋 First run: here are the ${jobs.length} best matching jobs open right now. From tomorrow you'll only get new ones, never the same job twice.`
-    : jobs.length ? `${jobs.length} new matching job${jobs.length > 1 ? 's' : ''} today` : 'No new matching jobs today.');
-  for (const j of jobs) {
-    const meta = [j.company, j.location, j.contract, j.validThrough ? 'closes ' + fmtDate(j.validThrough) : ''].filter(Boolean).map(esc).join(' · ');
-    lines.push({ text: `${stars(j.score)} <b>${esc(j.title)}</b>\n${meta}\n<i>${esc(j.category.name)}${j.reasons.length ? ' · ' + esc(j.reasons.join(' · ')) : ''}</i>\n<a href="${esc(j.url)}">Open on ${j.source}</a>`, keys: [j.key] });
+    : jobs.length ? `${jobs.length} new matching job${jobs.length > 1 ? 's' : ''} today` : 'No new matching jobs today.') +
+    (summary ? '\n\n' + summary : '') + (jobs.length ? '\n\n📎 The Excel file with all of them follows.' : '');
+  for (const g of groups) {
+    lines.push({ text: `━━━━━━━━━━\n${CAT_ICON[g.name] || '•'} <b>${esc(g.name.toUpperCase())}</b> (${g.jobs.length})`, keys: [] });
+    for (const j of g.jobs) {
+      const where = j.remote ? (j.inTunisia ? '🏠 Remote / hybrid' : '🌍 Remote') : j.location;
+      const meta = [j.company, where === j.location ? j.location : [where, !j.remote ? '' : (j.location || '').replace(/^Remote( · )?/, '')].filter(Boolean).join(' · '),
+        j.contract, j.validThrough ? 'closes ' + fmtDate(j.validThrough) : ''].filter(Boolean).map(esc).join(' · ');
+      lines.push({ text: `${stars(j.score)} <b>${esc(j.title)}</b>\n${meta}\n<i>${j.reasons.length ? esc(j.reasons.join(' · ')) : ''}</i>\n<a href="${esc(j.url)}">Open on ${j.source}</a>`, keys: [j.key] });
+    }
   }
   if (closing.length) {
     lines.push({ text: '⏰ <b>Closing soon</b> (sent before, still open)\n' + closing.map(c => `• <a href="${esc(c.url)}">${esc(c.title)}</a>, ${esc(c.company)}, closes ${fmtDate(c.validThrough)}`).join('\n'), keys: [] });
   }
-  const src = [`Tanitjobs: ${report.tanitjobs ? report.tanitjobs.new + ' new' : 'failed'}`, `Keejob: ${report.keejob ? report.keejob.new + ' new' : 'failed'}`].join(' · ');
-  const dup = (report.duplicatesSkipped ? ` ${report.duplicatesSkipped} duplicate(s) skipped.` : '') +
-    (report.overLimit ? ` ${report.overLimit} lower-scored match(es) not shown (limit ${FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage}).` : '');
-  lines.push({ text: `<i>Checked ${src}.${dup}${report.errors.length ? ' ' + report.errors.length + ' problem(s): ' + esc(report.errors.slice(0, 3).join('; ')) : ''}</i>`, keys: [] });
+  const r = report;
+  const remoteN = r.remote ? Object.values(r.remote).reduce((a, b) => a + b, 0) : 0;
+  const src = [
+    `Tanitjobs ${r.tanitjobs ? r.tanitjobs.new : 'failed'}`, `Keejob ${r.keejob ? r.keejob.new : 'failed'}`,
+    `TunisieTravail ${r.tunisietravail ? r.tunisietravail.new : 'failed'}`, `remote boards ${r.remote ? remoteN + ' matching' : 'failed'}`,
+  ].join(' · ');
+  const notes = (r.duplicatesSkipped ? ` ${r.duplicatesSkipped} duplicate(s) skipped.` : '') +
+    (r.outsideNotRemote ? ` ${r.outsideNotRemote} outside Tunisia and not remote skipped.` : '') +
+    (r.overLimit ? ` ${r.overLimit} lower-scored match(es) not shown.` : '');
+  lines.push({ text: `<i>New postings checked: ${src}.${notes}${r.errors.length ? ' ' + r.errors.length + ' problem(s): ' + esc(r.errors.slice(0, 3).join('; ')) : ''}</i>`, keys: [] });
 
   const msgs = []; let cur = { text: head, keys: [] };
   for (const l of lines) {
@@ -261,6 +384,46 @@ function buildMessages(jobs, closing, report) {
   msgs.push(cur);
   return msgs;
 }
+
+// ---------- Excel file ----------
+
+async function buildExcel(jobs, file) {
+  const { default: ExcelJS } = await import('exceljs');
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Tunisia Job Alerts'; wb.created = new Date();
+  const columns = [
+    { header: 'Stars', key: 'stars', width: 8 }, { header: 'Score', key: 'score', width: 7 },
+    { header: 'Type', key: 'type', width: 20 }, { header: 'Title', key: 'title', width: 55 },
+    { header: 'Company', key: 'company', width: 26 }, { header: 'Location', key: 'location', width: 26 },
+    { header: 'Remote', key: 'remote', width: 9 }, { header: 'Contract / pay', key: 'contract', width: 24 },
+    { header: 'Closes', key: 'closes', width: 11 }, { header: 'Experience asked', key: 'years', width: 11 },
+    { header: 'Why it matches', key: 'why', width: 45 }, { header: 'Source', key: 'source', width: 14 },
+    { header: 'Link', key: 'link', width: 14 }, { header: 'Sent on', key: 'sent', width: 11 },
+  ];
+  const fill = (ws, list) => {
+    ws.columns = columns;
+    ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F7B8A' } };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    for (const j of list) {
+      const row = ws.addRow({
+        stars: '★'.repeat([...stars(j.score)].length), score: j.score, type: j.category.name,
+        title: j.title, company: j.company, location: j.location, remote: j.remote ? 'Yes' : 'No', contract: j.contract,
+        closes: j.validThrough || '', years: j.years == null ? '' : j.years + ' y', why: j.reasons.join(' · '),
+        source: j.source, link: { text: 'Open', hyperlink: j.url }, sent: today,
+      });
+      row.getCell('link').font = { color: { argb: 'FF0563C1' }, underline: true };
+      row.alignment = { vertical: 'top', wrapText: true };
+    }
+    ws.autoFilter = { from: 'A1', to: { row: 1, column: columns.length } };
+  };
+  fill(wb.addWorksheet('All jobs'), jobs);
+  for (const g of groupJobs(jobs)) fill(wb.addWorksheet(g.name.replace(/[\\/?*[\]:]/g, '-').slice(0, 31)), g.jobs);
+  mkdirSync(dirname(file), { recursive: true });
+  await wb.xlsx.writeFile(file);
+}
+
+// ---------- Telegram ----------
 
 async function sendTelegram(text) {
   const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
@@ -273,22 +436,38 @@ async function sendTelegram(text) {
   if (!j.ok) throw new Error('Telegram: ' + j.description);
 }
 
+async function sendTelegramFile(file, caption) {
+  const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
+  const form = new FormData();
+  form.append('chat_id', chat);
+  form.append('caption', caption);
+  form.append('document', new Blob([readFileSync(file)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), file.split(/[\\/]/).pop());
+  const r = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: form });
+  const j = await r.json();
+  if (!j.ok) throw new Error('Telegram file: ' + j.description);
+}
+
 // ---------- main ----------
 
 const state = loadState();
-const FIRST_RUN = state.tanitjobs.length === 0 && Object.keys(state.keejob).length === 0 && Object.keys(state.sent).length === 0;
+const FIRST_RUN = state.tanitjobs.length === 0 && Object.keys(state.keejob).length === 0 && Object.keys(state.other).length === 0 && Object.keys(state.sent).length === 0;
 const report = { errors: [] };
 let jobs = [];
-for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob]]) {
+for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob], ['TunisieTravail', tunisieTravail], ['Remote boards', remoteBoards]]) {
   try { jobs = jobs.concat(await fn(state, report)); }
   catch (err) { report.errors.push(`${name}: ${err.message}`); }
 }
+
+// Location rule: a job outside Tunisia is only kept if it is remote.
+const beforeLoc = jobs.length;
+jobs = jobs.filter(j => j.inTunisia || j.remote);
+report.outsideNotRemote = beforeLoc - jobs.length;
 
 if (process.env.DEBUG === '1') {
   for (const j of jobs) {
     const s = score(j);
     const why = j.years != null && j.years > CONFIG.maxYearsExperience ? `dropped: asks ${j.years}y` : s.score < CONFIG.minScore ? `dropped: score ${s.score}` : `kept: score ${s.score}`;
-    console.error(`[debug] ${why} | ${j.source} | ${j.title.slice(0, 80)}`);
+    console.error(`[debug] ${why} | ${j.source} | ${j.remote ? 'remote' : 'onsite'} | ${j.title.slice(0, 70)} | ${j.location}`);
   }
 }
 jobs = jobs.filter(j => j.years == null || j.years <= CONFIG.maxYearsExperience)
@@ -297,15 +476,24 @@ jobs = jobs.filter(j => j.years == null || j.years <= CONFIG.maxYearsExperience)
   .map(j => ({ ...j, fp: fingerprint(j) }))
   .sort((a, b) => b.score - a.score);
 
-// Never send the same job twice: not the same link, and not the same job under a new ID or on the other site.
+// Never send the same job twice: not the same link, and not the same job under a new ID or on another site.
+// When one copy hides the employer ("Entreprise Anonyme"), only the title can be compared.
+const titlePart = fp => fp.split(' @ ')[0];
+const anon = fp => /@ ?$/.test(fp);
+const sameJob = (a, b) => a === b || ((anon(a) || anon(b)) && titlePart(a) === titlePart(b));
 const sentKeys = new Set(Object.keys(state.sent));
-const sentFps = new Set(Object.values(state.sent).map(s => s.fp).filter(Boolean));
+const sentFpList = Object.values(state.sent).map(s => s.fp).filter(Boolean);
 const before = jobs.length;
-jobs = jobs.filter(j => !sentKeys.has(j.key) && !sentFps.has(j.fp))
-  .filter((j, i, all) => all.findIndex(o => o.fp === j.fp) === i); // same job on both sites today: keep the best copy
+jobs = jobs.filter(j => !sentKeys.has(j.key) && !sentFpList.some(fp => sameJob(fp, j.fp)))
+  .filter((j, i, all) => all.findIndex(o => sameJob(o.fp, j.fp)) === i); // same job on two sites today: keep the best copy
 report.duplicatesSkipped = before - jobs.length;
+
+// Keep remote jobs from abroad from crowding out Tunisian ones.
+const maxRemote = CONFIG.maxRemoteAbroadPerDay ?? 10;
+let remoteAbroad = 0;
+jobs = jobs.filter(j => j.inTunisia || ++remoteAbroad <= maxRemote);
 const limit = FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage;
-report.overLimit = Math.max(0, jobs.length - limit);
+report.overLimit = Math.max(0, jobs.length - limit) + Math.max(0, remoteAbroad - maxRemote);
 jobs = jobs.slice(0, limit);
 
 const closing = Object.values(state.sent)
@@ -313,29 +501,40 @@ const closing = Object.values(state.sent)
 
 for (const j of jobs) state.sent[j.key] = { key: j.key, fp: j.fp, title: j.title, company: j.company, url: j.url, validThrough: j.validThrough, sentOn: today };
 for (const [k, s] of Object.entries(state.sent)) if (daysBetween(s.sentOn, today) > 120) delete state.sent[k];
+for (const [k, d] of Object.entries(state.other)) if (daysBetween(d, today) > 90) delete state.other[k];
 
 const messages = buildMessages(jobs, closing, report);
+const excelFile = join(HERE, 'out', `jobs-${today}.xlsx`);
+if (jobs.length) {
+  try { await buildExcel(jobs, excelFile); } catch (err) { report.errors.push('Excel: ' + err.message); console.error('Excel failed:', err); }
+}
 const save = () => { if (process.env.NO_SAVE !== '1') saveState(state); };
 if (DRY) {
   console.log(messages.map(m => m.text).join('\n\n────────\n\n'));
+  if (jobs.length && existsSync(excelFile)) console.log(`\n[Excel file written: ${excelFile}]`);
 } else {
   for (let i = 0; i < messages.length; i++) {
     try {
       await sendTelegram(messages[i].text);
     } catch (err) {
-      // Jobs in this and later messages were not delivered: forget them so tomorrow sends them,
-      // but keep the ones already delivered so they are never repeated.
-      // Also un-see them, or they would be skipped as "already seen" and never delivered.
+      // Jobs in this and later messages were not delivered: forget them (sent and seen) so the next run
+      // sends them, but keep the ones already delivered so they are never repeated.
       for (const m of messages.slice(i)) for (const k of m.keys) {
         delete state.sent[k];
         const [src, id] = k.split(':');
         if (src === 'tj') state.tanitjobs = state.tanitjobs.filter(x => x !== id);
-        if (src === 'kj') delete state.keejob[id];
+        else if (src === 'kj') delete state.keejob[id];
+        else delete state.other[k];
       }
       save();
       throw err;
     }
     await sleep(500);
+  }
+  if (jobs.length && existsSync(excelFile)) {
+    // The jobs are already delivered as text; a failed file upload must not cause repeats.
+    try { await sendTelegramFile(excelFile, `📊 ${jobs.length} job(s) · ${fmtDate(today)}/${today.slice(0, 4)} · one sheet per job type`); }
+    catch (err) { console.error(err.message); }
   }
   console.log(`Sent ${messages.length} message(s) with ${jobs.length} job(s).`);
 }

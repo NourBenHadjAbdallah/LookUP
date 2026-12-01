@@ -23,12 +23,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: npm
 
-      - name: Find new jobs and send them to Telegram
+      - name: Install (Excel library)
+        run: npm ci --no-audit --no-fund
+
+      - name: Find new jobs, send them to Telegram with the Excel file
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: node digest.mjs
+
+      # Backup copy of the day's Excel file, downloadable from the run page for 90 days.
+      - name: Keep the Excel file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jobs-excel-${{ github.run_number }}
+          path: out/*.xlsx
+          if-no-files-found: ignore
+          retention-days: 90
 
       # Runs even if sending failed halfway: the jobs already delivered must be saved,
       # otherwise tomorrow would send them again.

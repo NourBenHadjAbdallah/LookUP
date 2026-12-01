@@ -1,3 +1,5 @@
 # Your bot token lives here locally. Never commit it; on GitHub it goes in Settings → Secrets.
 .env
 node_modules/
+# Daily Excel files (sent to Telegram, also kept as a GitHub Actions artifact)
+out/
