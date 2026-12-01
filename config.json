@@ -230,6 +230,8 @@
   "minScore": 30,
   "maxJobsPerMessage": 25,
   "closingSoonDays": 3,
+  "firstRunDays": 30,
+  "firstRunMaxJobs": 40,
   "keejobKeywords": [
     "stage",
     "pfe",

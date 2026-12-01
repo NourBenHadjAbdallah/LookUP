@@ -8,7 +8,9 @@ cybersecurity, blockchain / Web3, web development, network / systems administrat
 - Each job gets ⭐ to ⭐⭐⭐ based on: the field, whether it's an internship / PFE / junior role, your skills
   (Spring Boot, Java, Python, Solidity, Power BI…), and the location (Sousse area and remote rank higher).
 - Senior roles, sales titles and jobs asking more than 2 years of experience are skipped.
-- Jobs you've already been sent never come back; jobs closing within 3 days are reminded.
+- **First run:** with an empty history it sends the **40 best matching jobs open right now**, so you start with a full list. After that, only new ones.
+- **No duplicates:** a job is never sent twice: not the same link, not the same job posted on both Tanitjobs and Keejob, and not the same job re-posted later under a new ID (matched by title + company). If Telegram fails halfway, the jobs that weren't delivered are kept for the next run, and the ones that were delivered are never repeated.
+- Jobs closing within 3 days are reminded once more in a short "closing soon" list.
 
 ## One-time setup (about 15 minutes)
 
@@ -60,6 +62,9 @@ Edit `config.json` (on GitHub you can edit it in the browser):
 - `skills`: words in the description that raise the score.
 - `locations`: places that raise the score.
 - `maxYearsExperience`, `minScore`, `maxJobsPerMessage`, `closingSoonDays`.
+- `firstRunDays`, `firstRunMaxJobs`: how far back and how many jobs the very first message covers.
+
+To start over (get a fresh "first run" list), delete `state/seen.json` in the repository.
 
 To see why a job was kept or dropped, run locally with `DEBUG=1` (PowerShell: `$env:DEBUG="1"; $env:DRY_RUN="1"; node digest.mjs`).
 

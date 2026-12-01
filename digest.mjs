@@ -76,6 +76,19 @@ function loadState() {
   const s = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
   return { tanitjobs: s.tanitjobs || [], keejob: s.keejob || {}, sent: s.sent || {} };
 }
+const FIRST_RUN_DAYS = CONFIG.firstRunDays ?? 30;
+const FIRST_RUN_MAX = CONFIG.firstRunMaxJobs ?? 40;
+
+// One fingerprint per real job, whatever site or ID it comes with: the same posting is often on
+// Tanitjobs and Keejob, and employers re-post the same job under a new ID.
+function fingerprint(job) {
+  const title = fold(job.title)
+    .replace(/ h f | f h | h f x | m f /g, ' ')        // gender tags
+    .replace(/ (cdi|cdd|sivp|civp|stage|pfe) /g, ' ')  // contract words differ between sites
+    .replace(/\s+/g, ' ').trim().split(' ').slice(0, 8).join(' ');
+  const company = fold(job.company).replace(/ (sarl|suarl|sa|tunisie|tunisia|group|groupe) /g, ' ').trim();
+  return title + ' @ ' + (/anonyme|confidentiel/.test(company) ? '' : company);
+}
 function saveState(s) {
   mkdirSync(dirname(STATE_FILE), { recursive: true });
   writeFileSync(STATE_FILE, JSON.stringify(s, null, 1) + '\n');
@@ -133,9 +146,10 @@ async function tanitjobs(state, report) {
   if (!entries.length) throw new Error('sitemap had no job entries');
   const seen = new Set(state.tanitjobs);
   const bootstrap = seen.size === 0;
-  // First run: remember everything, but only look at the last 3 days so the first message is useful, not a flood.
-  const fresh = entries.filter(e => !seen.has(e.id) && (!bootstrap || daysBetween(e.lastmod, today) <= 3));
-  report.tanitjobs = { listed: entries.length, new: bootstrap ? `${fresh.length} (first run: last 3 days)` : fresh.length };
+  // First run: look at every job updated in the last FIRST_RUN_DAYS days, so the first message is a full
+  // list of what is open now. Afterwards only IDs never seen before are checked.
+  const fresh = entries.filter(e => !seen.has(e.id) && (!bootstrap || daysBetween(e.lastmod, today) <= FIRST_RUN_DAYS));
+  report.tanitjobs = { listed: entries.length, new: bootstrap ? `${fresh.length} open (first run)` : fresh.length };
   const out = [];
   for (const e of fresh) {
     const titleGuess = e.slug.replace(/-/g, ' ');
@@ -223,22 +237,26 @@ function stars(s) { return s >= 70 ? '⭐⭐⭐' : s >= 55 ? '⭐⭐' : '⭐'; }
 function fmtDate(d) { return d ? d.slice(8, 10) + '/' + d.slice(5, 7) : ''; }
 
 function buildMessages(jobs, closing, report) {
-  const lines = [];
-  const head = `🇹🇳 <b>Job alert · ${fmtDate(today)}/${today.slice(0, 4)}</b>\n` +
-    (jobs.length ? `${jobs.length} new matching job${jobs.length > 1 ? 's' : ''} today` : 'No new matching jobs today.');
+  const lines = []; // { text, keys } — keys = jobs carried by that piece of text
+  const head = `🇹🇳 <b>Job alert · ${fmtDate(today)}/${today.slice(0, 4)}</b>\n` + (FIRST_RUN
+    ? `👋 First run: here are the ${jobs.length} best matching jobs open right now. From tomorrow you'll only get new ones, never the same job twice.`
+    : jobs.length ? `${jobs.length} new matching job${jobs.length > 1 ? 's' : ''} today` : 'No new matching jobs today.');
   for (const j of jobs) {
     const meta = [j.company, j.location, j.contract, j.validThrough ? 'closes ' + fmtDate(j.validThrough) : ''].filter(Boolean).map(esc).join(' · ');
-    lines.push(`${stars(j.score)} <b>${esc(j.title)}</b>\n${meta}\n<i>${esc(j.category.name)}${j.reasons.length ? ' · ' + esc(j.reasons.join(' · ')) : ''}</i>\n<a href="${esc(j.url)}">Open on ${j.source}</a>`);
+    lines.push({ text: `${stars(j.score)} <b>${esc(j.title)}</b>\n${meta}\n<i>${esc(j.category.name)}${j.reasons.length ? ' · ' + esc(j.reasons.join(' · ')) : ''}</i>\n<a href="${esc(j.url)}">Open on ${j.source}</a>`, keys: [j.key] });
   }
   if (closing.length) {
-    lines.push('⏰ <b>Closing soon</b> (sent before, still open)\n' + closing.map(c => `• <a href="${esc(c.url)}">${esc(c.title)}</a>, ${esc(c.company)}, closes ${fmtDate(c.validThrough)}`).join('\n'));
+    lines.push({ text: '⏰ <b>Closing soon</b> (sent before, still open)\n' + closing.map(c => `• <a href="${esc(c.url)}">${esc(c.title)}</a>, ${esc(c.company)}, closes ${fmtDate(c.validThrough)}`).join('\n'), keys: [] });
   }
   const src = [`Tanitjobs: ${report.tanitjobs ? report.tanitjobs.new + ' new' : 'failed'}`, `Keejob: ${report.keejob ? report.keejob.new + ' new' : 'failed'}`].join(' · ');
-  lines.push(`<i>Checked ${src}.${report.errors.length ? ' ' + report.errors.length + ' problem(s): ' + esc(report.errors.slice(0, 3).join('; ')) : ''}</i>`);
+  const dup = (report.duplicatesSkipped ? ` ${report.duplicatesSkipped} duplicate(s) skipped.` : '') +
+    (report.overLimit ? ` ${report.overLimit} lower-scored match(es) not shown (limit ${FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage}).` : '');
+  lines.push({ text: `<i>Checked ${src}.${dup}${report.errors.length ? ' ' + report.errors.length + ' problem(s): ' + esc(report.errors.slice(0, 3).join('; ')) : ''}</i>`, keys: [] });
 
-  const msgs = []; let cur = head;
+  const msgs = []; let cur = { text: head, keys: [] };
   for (const l of lines) {
-    if ((cur + '\n\n' + l).length > 3800) { msgs.push(cur); cur = l; } else cur += '\n\n' + l;
+    if ((cur.text + '\n\n' + l.text).length > 3800) { msgs.push(cur); cur = { text: l.text, keys: [...l.keys] }; }
+    else { cur.text += '\n\n' + l.text; cur.keys.push(...l.keys); }
   }
   msgs.push(cur);
   return msgs;
@@ -258,6 +276,7 @@ async function sendTelegram(text) {
 // ---------- main ----------
 
 const state = loadState();
+const FIRST_RUN = state.tanitjobs.length === 0 && Object.keys(state.keejob).length === 0 && Object.keys(state.sent).length === 0;
 const report = { errors: [] };
 let jobs = [];
 for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob]]) {
@@ -275,23 +294,50 @@ if (process.env.DEBUG === '1') {
 jobs = jobs.filter(j => j.years == null || j.years <= CONFIG.maxYearsExperience)
   .map(j => ({ ...j, ...score(j) }))
   .filter(j => j.score >= CONFIG.minScore)
-  .sort((a, b) => b.score - a.score)
-  // The same job is often on both sites: keep the best-scored copy of each title.
-  .filter((j, i, all) => all.findIndex(o => fold(o.title).slice(0, 45) === fold(j.title).slice(0, 45)) === i)
-  .slice(0, CONFIG.maxJobsPerMessage);
+  .map(j => ({ ...j, fp: fingerprint(j) }))
+  .sort((a, b) => b.score - a.score);
+
+// Never send the same job twice: not the same link, and not the same job under a new ID or on the other site.
+const sentKeys = new Set(Object.keys(state.sent));
+const sentFps = new Set(Object.values(state.sent).map(s => s.fp).filter(Boolean));
+const before = jobs.length;
+jobs = jobs.filter(j => !sentKeys.has(j.key) && !sentFps.has(j.fp))
+  .filter((j, i, all) => all.findIndex(o => o.fp === j.fp) === i); // same job on both sites today: keep the best copy
+report.duplicatesSkipped = before - jobs.length;
+const limit = FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage;
+report.overLimit = Math.max(0, jobs.length - limit);
+jobs = jobs.slice(0, limit);
 
 const closing = Object.values(state.sent)
   .filter(s => s.validThrough && s.validThrough >= today && daysBetween(today, s.validThrough) <= CONFIG.closingSoonDays && !jobs.some(j => j.key === s.key));
 
-for (const j of jobs) state.sent[j.key] = { key: j.key, title: j.title, company: j.company, url: j.url, validThrough: j.validThrough, sentOn: today };
-for (const [k, s] of Object.entries(state.sent)) if (daysBetween(s.sentOn, today) > 45) delete state.sent[k];
+for (const j of jobs) state.sent[j.key] = { key: j.key, fp: j.fp, title: j.title, company: j.company, url: j.url, validThrough: j.validThrough, sentOn: today };
+for (const [k, s] of Object.entries(state.sent)) if (daysBetween(s.sentOn, today) > 120) delete state.sent[k];
 
 const messages = buildMessages(jobs, closing, report);
+const save = () => { if (process.env.NO_SAVE !== '1') saveState(state); };
 if (DRY) {
-  console.log(messages.join('\n\n────────\n\n'));
+  console.log(messages.map(m => m.text).join('\n\n────────\n\n'));
 } else {
-  for (const m of messages) { await sendTelegram(m); await sleep(500); }
+  for (let i = 0; i < messages.length; i++) {
+    try {
+      await sendTelegram(messages[i].text);
+    } catch (err) {
+      // Jobs in this and later messages were not delivered: forget them so tomorrow sends them,
+      // but keep the ones already delivered so they are never repeated.
+      // Also un-see them, or they would be skipped as "already seen" and never delivered.
+      for (const m of messages.slice(i)) for (const k of m.keys) {
+        delete state.sent[k];
+        const [src, id] = k.split(':');
+        if (src === 'tj') state.tanitjobs = state.tanitjobs.filter(x => x !== id);
+        if (src === 'kj') delete state.keejob[id];
+      }
+      save();
+      throw err;
+    }
+    await sleep(500);
+  }
   console.log(`Sent ${messages.length} message(s) with ${jobs.length} job(s).`);
 }
-if (process.env.NO_SAVE !== '1') saveState(state);
+save();
 if (report.errors.length) console.error('Problems:', report.errors.join(' | '));

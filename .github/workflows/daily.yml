@@ -30,14 +30,25 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: node digest.mjs
 
-      - name: Remember which jobs were already seen
+      # Runs even if sending failed halfway: the jobs already delivered must be saved,
+      # otherwise tomorrow would send them again.
+      - name: Remember which jobs were already seen and sent
+        if: always()
         run: |
+          [ -f state/seen.json ] || { echo "No state file written."; exit 0; }
           git config user.name "job-alert-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add state/seen.json
           if git diff --cached --quiet; then
             echo "No state change."
-          else
-            git commit -m "Update seen jobs ($(date -u +%Y-%m-%d))"
-            git push
+            exit 0
           fi
+          git commit -m "Update seen jobs ($(date -u +%Y-%m-%d))"
+          for attempt in 1 2 3; do
+            if git push; then exit 0; fi
+            echo "Push failed (attempt $attempt), retrying..."
+            git pull --rebase origin main
+            sleep 5
+          done
+          echo "::error::Could not save state/seen.json; tomorrow's run may repeat today's jobs."
+          exit 1
