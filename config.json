@@ -13,7 +13,7 @@
         "analyste soc",
         "pentest",
         "penetration",
-        "siem",
+        "siem ",
         "grc",
         "iso 27001",
         "security",
@@ -22,7 +22,14 @@
         "appsec",
         "application security",
         "vulnerability",
-        "threat"
+        "threat",
+        "ddos",
+        "intrusion",
+        "detection engineering",
+        "blue team",
+        "red team",
+        "waf ",
+        "identity threat"
       ]
     },
     "Blockchain / Web3": {
@@ -50,9 +57,7 @@
         "full stack",
         "full-stack",
         "fullstack",
-        "front-end",
         "frontend",
-        "front end",
         "back-end",
         "backend",
         "back end",
@@ -94,7 +99,15 @@
         "laravel developer",
         "junior developer",
         "junior engineer",
-        "graduate developer"
+        "graduate developer",
+        "front end developer",
+        "front end web",
+        "developpeur front",
+        "developpement front",
+        "developpement web",
+        "web development",
+        "application web",
+        "site web"
       ]
     },
     "Network / Systems": {
@@ -111,7 +124,6 @@
         "ingenieur reseau",
         "ingenieur systeme",
         "technicien reseau",
-        "network",
         "sysadmin",
         "infrastructure it",
         "admin sys",
@@ -122,7 +134,16 @@
         "site reliability",
         "cloud engineer",
         "infrastructure engineer",
-        "it administrator"
+        "it administrator",
+        "network engineer",
+        "network administrator",
+        "network admin",
+        "network security",
+        "networking",
+        "reseaux informatiques",
+        "reseau informatique",
+        "administration reseau",
+        "administration des reseaux"
       ]
     },
     "IT support / Helpdesk": {
@@ -208,7 +229,26 @@
     "sales",
     "content creator",
     "content reviewer",
-    "customer service representative"
+    "customer service representative",
+    "strategy",
+    "strategie",
+    "go to market",
+    "marketing",
+    "finance",
+    "comptab",
+    "fabrication",
+    "pcb",
+    "mecanique",
+    "ressources humaines",
+    "juridique",
+    "logistique",
+    "supply chain",
+    "drainage",
+    "wastewater",
+    "electrique",
+    "electronique de puissance",
+    "antenna",
+    "rf "
   ],
   "levelBonus": {
     "points": 25,
@@ -277,7 +317,7 @@
   },
   "maxYearsExperience": 2,
   "minScore": 30,
-  "maxJobsPerMessage": 25,
+  "maxJobsPerMessage": 35,
   "closingSoonDays": 3,
   "firstRunDays": 30,
   "firstRunMaxJobs": 40,
@@ -295,5 +335,7 @@
     "sécurité informatique",
     "blockchain"
   ],
-  "maxRemoteAbroadPerDay": 10
+  "maxRemoteAbroadPerDay": 10,
+  "firstRunDaysBigSites": 7,
+  "maxPagesPerSite": 80
 }

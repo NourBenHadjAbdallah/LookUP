@@ -10,14 +10,20 @@ Every morning at **07:00 (Tunisia time)** you get a Telegram message with **new*
 | Tanitjobs | public sitemap (every open job in one request) | Tunisia |
 | Keejob | public search pages | Tunisia |
 | TunisieTravail | RSS feed | Tunisia (+ some abroad) |
+| PFEbooks | job sitemaps + job data on each page | Tunisian **PFE subjects** |
+| Hi-Talents | sitemap + job data on each page (max 80 pages a day) | Tunisian **internships** |
 | Remotive, RemoteOK, Himalayas, Jobicy | official free public APIs | remote jobs worldwide |
+
+Tanitjobs refuses requests from GitHub's servers (HTTP 403), so on GitHub it shows as "failed". Use Tanitjobs' own free email alert ("Créer une alerte" on tanitjobs.com), or run the script on your PC, where it works.
 
 **Location rule:** jobs in Tunisia are kept; a job **outside Tunisia is kept only if it is remote _and_ open to someone living in Tunisia** (worldwide, anywhere, EMEA, Africa, MENA, or a country list that includes Tunisia). "US only", "UK only", "Europe only" jobs are skipped.
 
 **Not included:**
 - **LinkedIn:** LinkedIn forbids automated reading of its site (robots.txt and its user agreement), and accounts get restricted for it. Use LinkedIn's own **Job Alerts** instead (search a job → *Set alert*, choose daily, in the app or by email).
-- **Emploitunisie and We Work Remotely:** they block automated access.
-- **Optioncarriere:** its robots.txt forbids reading job pages.
+- **Emploitunisie, We Work Remotely, Glassdoor, Jooble:** they block automated access.
+- **Optioncarriere, Dice:** their robots.txt forbids reading job pages.
+- **JobTeaser:** offers are behind a school login.
+- **Welcome to the Jungle, AIESEC Global Talent:** mostly on-site abroad, which the remote-only rule excludes. Worth browsing by hand.
 
 ## The daily message
 - Grouped by job type, with a count per type at the top.

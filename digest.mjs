@@ -88,7 +88,12 @@ function fingerprint(job) {
   // ("CDI ou CIVP" vs "CDI / CIVP"), then compare the first 6 meaningful words.
   const NOISE = new Set(['h', 'f', 'x', 'm', 'cdi', 'cdd', 'sivp', 'civp', 'stage', 'pfe', 'ou', 'et', 'de', 'des', 'du', 'la', 'le', 'les',
     'en', 'a', 'au', 'aux', 'pour', 'avec', 'sur', 'd', 'l', 'un', 'une', 'and', 'or', 'the', 'of', 'for', 'with', 'in', 'ne', 'se', 'e']);
-  const title = fold(job.title).trim().split(' ').filter(w => w && !NOISE.has(w)).slice(0, 6).join(' ');
+  // Also drop reference codes ("IT-03", "(PFE 04)", "réf DEVSC03") and a subtitle after a long dash,
+  // so the same PFE subject listed on two sites matches.
+  const mainTitle = String(job.title || '').split(/\s[—–]\s|\s\|\s/)[0];
+  const title = fold(mainTitle).trim().split(' ')
+    .filter(w => w && !NOISE.has(w) && !/^\d+$/.test(w) && !/^[a-z]{1,3}\d{1,4}$/.test(w) && !/^(it|ref|pfe|n)$/.test(w))
+    .slice(0, 6).join(' ');
   const company = fold(job.company).replace(/ (sarl|suarl|sa|tunisie|tunisia|group|groupe) /g, ' ').trim();
   return title + ' @ ' + (/anonyme|confidentiel/.test(company) ? '' : company);
 }
@@ -200,6 +205,105 @@ async function tunisieTravail(state, report) {
   report.tunisietravail = { listed: items.length, new: fresh };
   return out;
 }
+
+// ---------- PFEbooks and Hi-Talents: Tunisian PFE / internship sites (sitemaps + JobPosting data) ----------
+
+function jobPostingFrom(html) {
+  for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
+    try {
+      const j = JSON.parse(m[1]);
+      const all = [].concat(j).flatMap(x => x && x['@graph'] ? x['@graph'] : [x]);
+      const jp = all.find(x => x && x['@type'] === 'JobPosting');
+      if (jp) return jp;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+// Job type from the title, or, when the title is a project name, from the start of the description.
+// The description only counts when it names the field at least twice (two different words),
+// so a business project that mentions "site web" once is not mistaken for a web job.
+function classifyWithDescription(title, desc, useDescription) {
+  const byTitle = classify(title);
+  if (byTitle || !useDescription || CONFIG.excludeTitle.some(p => has(fold(title), p))) return byTitle;
+  const d = fold(String(desc || '').slice(0, 900));
+  let best = null;
+  for (const [name, cat] of Object.entries(CONFIG.categories)) {
+    const hits = cat.title.filter(p => has(d, p)).length;
+    if (hits >= 2 && (!best || hits > best.hits)) best = { name, weight: cat.weight, hits };
+  }
+  return best && { name: best.name, weight: best.weight };
+}
+
+async function sitemapSource({ name, prefix, sitemaps, urlFilter, slugClassify, useDescription = false, maxPages }, state, report) {
+  const entries = [];
+  for (const sm of sitemaps) {
+    await sleep(PAUSE_MS);
+    let xml;
+    try { xml = await get(sm); } catch (e) { report.errors.push(`${name} sitemap: ${e.message}`); continue; }
+    for (const m of xml.matchAll(/<loc>([^<]+)<\/loc>\s*(?:<lastmod>([^<]*)<\/lastmod>)?/g)) {
+      const url = decodeEntities(m[1]).trim();
+      if (urlFilter(url)) entries.push({ url, lastmod: (m[2] || today).slice(0, 10) });
+    }
+  }
+  if (!entries.length) throw new Error('no job entries in sitemap');
+  const firstTime = !Object.keys(state.other).some(k => k.startsWith(prefix + ':'));
+  const days = firstTime ? Math.min(FIRST_RUN_DAYS, CONFIG.firstRunDaysBigSites ?? 7) : 45;
+  let fresh = entries.filter(e => !seenOther(state, prefix + ':' + e.url) && daysBetween(e.lastmod, today) <= days)
+    .sort((a, b) => b.lastmod.localeCompare(a.lastmod));
+  const out = []; let opened = 0;
+  for (const e of fresh) {
+    const key = prefix + ':' + e.url;
+    if (slugClassify) {
+      const guess = decodeURIComponent(e.url.replace(/\/$/, '').split('/').pop()).replace(/-/g, ' ');
+      if (!classify(guess)) { markOther(state, key); continue; } // not our field: no need to open it
+    }
+    if (opened >= maxPages) break; // the rest stays unseen and is checked on the next run
+    opened++;
+    await sleep(PAUSE_MS);
+    let html;
+    try { html = await get(e.url); } catch (err) { report.errors.push(`${name}: ${err.message}`); continue; }
+    markOther(state, key);
+    const jp = jobPostingFrom(html);
+    if (!jp) continue;
+    if (jp.validThrough && String(jp.validThrough).slice(0, 10) < today) continue;
+    const desc = htmlToText(decodeEntities(jp.description || ''));
+    const title = decodeEntities(jp.title || '').trim();
+    const category = classifyWithDescription(title, desc, useDescription);
+    if (!category) continue;
+    const addr = [].concat(jp.jobLocation || [])[0]?.address || {};
+    const country = String(addr.addressCountry?.name || addr.addressCountry || '').trim();
+    const place = [addr.addressLocality, addr.addressRegion].filter(Boolean).join(', ') || (/^(tn|tunisie|tunisia)$/i.test(country) ? 'Tunisia' : country);
+    const remote = /TELECOMMUTE/i.test(jp.jobLocationType || '') || isRemote(title + ' ' + place, desc.slice(0, 1500));
+    const fieldYears = jp.experienceRequirements?.monthsOfExperience != null ? Math.floor(jp.experienceRequirements.monthsOfExperience / 12) : null;
+    out.push({
+      source: name, key, url: e.url, title, category,
+      company: decodeEntities(jp.hiringOrganization?.name || ''), location: place,
+      contract: [].concat(jp.employmentType || []).join(', ').replace(/INTERN/g, 'internship').replace(/FULL_TIME/g, 'full-time').replace(/PART_TIME/g, 'part-time').toLowerCase(),
+      validThrough: jp.validThrough ? String(jp.validThrough).slice(0, 10) : null,
+      text: desc.slice(0, 6000), years: fieldYears != null ? fieldYears : yearsRequired(desc),
+      remote, inTunisia: /^(tn|tunisie|tunisia)$/i.test(country) || isTunisian(place),
+    });
+  }
+  report[prefix] = { listed: entries.length, new: fresh.length, opened };
+  return out;
+}
+
+const pfebooks = (state, report) => sitemapSource({
+  name: 'PFEbooks', prefix: 'pb',
+  sitemaps: ['https://pfebooks.com/job_listing-sitemap.xml', 'https://pfebooks.com/job_listing-sitemap2.xml', 'https://pfebooks.com/job_listing-sitemap3.xml'],
+  urlFilter: u => /pfebooks\.com\/stages\/[^/]+\/?$/.test(u),
+  slugClassify: true, // its URLs are "title-company-city", so non-matching subjects are never opened
+  maxPages: CONFIG.maxPagesPerSite ?? 80,
+}, state, report);
+
+const hiTalents = (state, report) => sitemapSource({
+  name: 'Hi-Talents', prefix: 'ht',
+  sitemaps: ['https://hi-talents.com/sitemap.xml'],
+  urlFilter: u => /hi-talents\.com\/internships\/(?!categories)[^/]+$/.test(u),
+  slugClassify: false, useDescription: true, // titles are often project names, so the description can decide
+  maxPages: CONFIG.maxPagesPerSite ?? 80,
+}, state, report);
 
 // Remote boards: only remote by definition; each job must still be open to someone in Tunisia.
 function remoteJob(source, id, { url, title, company, geo, text, date, level }) {
@@ -369,7 +473,9 @@ function buildMessages(jobs, closing, report) {
   const remoteN = r.remote ? Object.values(r.remote).reduce((a, b) => a + b, 0) : 0;
   const src = [
     `Tanitjobs ${r.tanitjobs ? r.tanitjobs.new : 'failed'}`, `Keejob ${r.keejob ? r.keejob.new : 'failed'}`,
-    `TunisieTravail ${r.tunisietravail ? r.tunisietravail.new : 'failed'}`, `remote boards ${r.remote ? remoteN + ' matching' : 'failed'}`,
+    `TunisieTravail ${r.tunisietravail ? r.tunisietravail.new : 'failed'}`,
+    `PFEbooks ${r.pb ? r.pb.new : 'failed'}`, `Hi-Talents ${r.ht ? r.ht.new + (r.ht.opened < r.ht.new ? ` (${r.ht.opened} read today)` : '') : 'failed'}`,
+    `remote boards ${r.remote ? remoteN + ' matching' : 'failed'}`,
   ].join(' · ');
   const notes = (r.duplicatesSkipped ? ` ${r.duplicatesSkipped} duplicate(s) skipped.` : '') +
     (r.outsideNotRemote ? ` ${r.outsideNotRemote} outside Tunisia and not remote skipped.` : '') +
@@ -453,7 +559,7 @@ const state = loadState();
 const FIRST_RUN = state.tanitjobs.length === 0 && Object.keys(state.keejob).length === 0 && Object.keys(state.other).length === 0 && Object.keys(state.sent).length === 0;
 const report = { errors: [] };
 let jobs = [];
-for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob], ['TunisieTravail', tunisieTravail], ['Remote boards', remoteBoards]]) {
+for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob], ['TunisieTravail', tunisieTravail], ['PFEbooks', pfebooks], ['Hi-Talents', hiTalents], ['Remote boards', remoteBoards]]) {
   try { jobs = jobs.concat(await fn(state, report)); }
   catch (err) { report.errors.push(`${name}: ${err.message}`); }
 }
