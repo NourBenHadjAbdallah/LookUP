@@ -1,0 +1,13 @@
+{
+  "name": "tunisia-job-alerts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Daily Telegram alert with new web dev, network, blockchain, cybersecurity and IT support jobs in Tunisia (Tanitjobs + Keejob). No AI, no dependencies.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "alert": "node digest.mjs",
+    "preview": "node -e \"process.env.DRY_RUN='1';process.env.NO_SAVE='1';import('./digest.mjs')\"",
+    "chat-id": "node get-chat-id.mjs"
+  }
+}

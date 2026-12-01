@@ -1,0 +1,3 @@
+# Your bot token lives here locally. Never commit it; on GitHub it goes in Settings → Secrets.
+.env
+node_modules/

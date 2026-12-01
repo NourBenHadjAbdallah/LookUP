@@ -1,0 +1,43 @@
+name: Daily job alert
+
+on:
+  schedule:
+    # 06:00 UTC = 07:00 in Tunisia (UTC+1 all year). GitHub may start scheduled runs a few minutes late.
+    - cron: "0 6 * * *"
+  workflow_dispatch: {} # lets you run it now from the Actions tab ("Run workflow")
+
+permissions:
+  contents: write # needed to save state/seen.json so you only get new jobs
+
+concurrency:
+  group: daily-job-alert
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Find new jobs and send them to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node digest.mjs
+
+      - name: Remember which jobs were already seen
+        run: |
+          git config user.name "job-alert-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/seen.json
+          if git diff --cached --quiet; then
+            echo "No state change."
+          else
+            git commit -m "Update seen jobs ($(date -u +%Y-%m-%d))"
+            git push
+          fi
