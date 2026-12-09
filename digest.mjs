@@ -77,6 +77,9 @@ if (SEARCH) {
   // An extra job type made of the search words, so sources that only open matching titles also open these.
   CONFIG.categories = { 'Search results': { weight: 99, title: [...new Set(SEARCH_GROUPS.flat())] }, ...CONFIG.categories };
 }
+const placeRank = j => j.inTunisia ? 0 : j.anyCountry ? 2 : 1;
+const isoDate = j => /^\d{4}-\d{2}-\d{2}/.test(String(j.date || '')) ? String(j.date).slice(0, 10) : '';
+const searchOrder = (a, b) => placeRank(a) - placeRank(b) || isoDate(b).localeCompare(isoDate(a));
 const matchesSearch = j => {
   const t = fold([j.title, j.company, j.location, j.text].join(' ')) + ' ';
   return SEARCH_GROUPS.some(g => g.every(w => has(t, w)));
@@ -128,7 +131,7 @@ const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000)
 
 function classify(title) {
   const t = fold(title);
-  if (CONFIG.excludeTitle.some(p => has(t, p))) return null;
+  if (!SEARCH && CONFIG.excludeTitle.some(p => has(t, p))) return null; // a search shows every level
   let best = null;
   for (const [name, cat] of Object.entries(CONFIG.categories)) {
     if (cat.title.some(p => has(t, p)) && (!best || cat.weight > best.weight)) best = { name, weight: cat.weight };
@@ -246,7 +249,7 @@ function jobPostingFrom(html) {
 // so a business project that mentions "site web" once is not mistaken for a web job.
 function classifyWithDescription(title, desc, useDescription) {
   const byTitle = classify(title);
-  if (byTitle || !useDescription || CONFIG.excludeTitle.some(p => has(fold(title), p))) return byTitle;
+  if (byTitle || !useDescription || (!SEARCH && CONFIG.excludeTitle.some(p => has(fold(title), p)))) return byTitle;
   const d = fold(String(desc || '').slice(0, 900));
   let best = null;
   for (const [name, cat] of Object.entries(CONFIG.categories)) {
@@ -330,7 +333,7 @@ const hiTalents = (state, report) => sitemapSource({
 function remoteJob(source, id, { url, title, company, geo, text, date, level }) {
   const category = classify(title);
   if (!category) return null;
-  if (level && /senior|lead|principal|staff|manager|director|executive|head/i.test(level)) return null;
+  if (!SEARCH && level && /senior|lead|principal|staff|manager|director|executive|head/i.test(level)) return null;
   const g = remoteOpenToTunisia(geo);
   if (!g.ok) return null;
   const junior = level && /entry|junior|intern|graduate|trainee/i.test(level);
@@ -388,7 +391,7 @@ async function jobright(state, report) {
       const key = 'jobright:' + j.jobId;
       if (seenOther(state, key)) continue;
       markOther(state, key);
-      if (/senior|lead|staff|principal|director|executive|manager/i.test(j.jobSeniority || '')) continue;
+      if (!SEARCH && /senior|lead|staff|principal|director|executive|manager/i.test(j.jobSeniority || '')) continue;
       const category = classify(j.jobTitle);
       if (!category) continue;
       const level = j.jobSeniority || '';
@@ -537,7 +540,7 @@ function buildMessages(jobs, closing, report) {
       const where = j.anyCountry ? j.location : j.remote ? (j.inTunisia ? '🏠 Remote / hybrid' : '🌍 Remote') : j.location;
       const meta = [j.company, where === j.location ? j.location : [where, !j.remote ? '' : (j.location || '').replace(/^Remote( · )?/, '')].filter(Boolean).join(' · '),
         j.contract, j.validThrough ? 'closes ' + fmtDate(j.validThrough) : ''].filter(Boolean).map(esc).join(' · ');
-      lines.push({ text: `${stars(j.score)} <b>${esc(j.title)}</b>\n${meta}\n<i>${j.reasons.length ? esc(j.reasons.join(' · ')) : ''}</i>\n<a href="${esc(j.url)}">Open on ${j.source}</a>`, keys: [j.key] });
+      lines.push({ text: `${SEARCH ? '•' : stars(j.score)} <b>${esc(j.title)}</b>\n${meta}\n${j.reasons.length ? '<i>' + esc(j.reasons.join(' · ')) + '</i>\n' : ''}<a href="${esc(j.url)}">Open on ${j.source}</a>`, keys: [j.key] });
     }
   }
   if (closing.length) {
@@ -588,7 +591,7 @@ async function buildExcel(jobs, file) {
     ws.views = [{ state: 'frozen', ySplit: 1 }];
     for (const j of list) {
       const row = ws.addRow({
-        stars: '★'.repeat([...stars(j.score)].length), score: j.score, type: j.category.name,
+        stars: SEARCH ? '' : '★'.repeat([...stars(j.score)].length), score: SEARCH ? '' : j.score, type: j.category.name,
         title: j.title, company: j.company, location: j.location, remote: j.remote ? 'Yes' : 'No', contract: j.contract,
         closes: j.validThrough || '', years: j.years == null ? '' : j.years + ' y', why: j.reasons.join(' · '),
         source: j.source, link: { text: 'Open', hyperlink: j.url }, sent: today,
@@ -663,11 +666,13 @@ if (process.env.DEBUG === '1') {
     console.error(`[debug] ${why} | ${j.source} | ${j.remote ? 'remote' : 'onsite'} | ${j.title.slice(0, 70)} | ${j.location}`);
   }
 }
-jobs = jobs.filter(j => j.years == null || j.years <= CONFIG.maxYearsExperience)
+jobs = jobs.filter(j => SEARCH || j.years == null || j.years <= CONFIG.maxYearsExperience)
   .map(j => ({ ...j, ...score(j) }))
   .filter(j => SEARCH ? matchesSearch(j) : j.score >= CONFIG.minScore)
   .map(j => ({ ...j, fp: fingerprint(j) }))
-  .sort((a, b) => b.score - a.score);
+  // A search is not tailored to the CV: one list, Tunisia first, then remote, then Jobright, newest first.
+  .map(j => SEARCH ? { ...j, category: { name: 'Search results', weight: 99 }, reasons: [] } : j)
+  .sort(SEARCH ? searchOrder : (a, b) => b.score - a.score);
 
 // Never send the same job twice: not the same link, and not the same job under a new ID or on another site.
 // When one copy hides the employer ("Entreprise Anonyme"), only the title can be compared.
@@ -685,8 +690,8 @@ report.duplicatesSkipped = before - jobs.length;
 const maxRemote = CONFIG.maxRemoteAbroadPerDay ?? 10;
 const maxJobright = CONFIG.jobright?.maxPerDay ?? 10;
 let remoteAbroad = 0, jobrightN = 0;
-jobs = jobs.filter(j => j.inTunisia || (j.anyCountry ? ++jobrightN <= maxJobright : ++remoteAbroad <= maxRemote));
-const limit = SEARCH ? (CONFIG.searchMaxJobs ?? 30) : FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage;
+jobs = jobs.filter(j => SEARCH || j.inTunisia || (j.anyCountry ? ++jobrightN <= maxJobright : ++remoteAbroad <= maxRemote));
+const limit = SEARCH ? (CONFIG.searchMaxJobs ?? 40) : FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage;
 report.overLimit = Math.max(0, jobs.length - limit) + Math.max(0, remoteAbroad - maxRemote) + Math.max(0, jobrightN - maxJobright);
 jobs = jobs.slice(0, limit);
 
