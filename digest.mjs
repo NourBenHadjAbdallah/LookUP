@@ -582,8 +582,8 @@ async function buildExcel(jobs, file) {
 
 // ---------- Telegram ----------
 
-async function sendTelegram(text) {
-  const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
+async function sendTelegram(text, chat = process.env.TELEGRAM_CHAT_ID) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token || !chat) throw new Error('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set (or use DRY_RUN=1).');
   const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -593,8 +593,8 @@ async function sendTelegram(text) {
   if (!j.ok) throw new Error('Telegram: ' + j.description);
 }
 
-async function sendTelegramFile(file, caption) {
-  const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
+async function sendTelegramFile(file, caption, chat = process.env.TELEGRAM_CHAT_ID) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
   const form = new FormData();
   form.append('chat_id', chat);
   form.append('caption', caption);
@@ -602,6 +602,18 @@ async function sendTelegramFile(file, caption) {
   const r = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: form });
   const j = await r.json();
   if (!j.ok) throw new Error('Telegram file: ' + j.description);
+}
+
+// Approved users (see worker/): the always-on bot keeps the list; GitHub reads it here.
+async function subscribers() {
+  const url = process.env.SUBSCRIBERS_URL, key = process.env.SUBSCRIBERS_KEY;
+  if (!url || !key) return [];
+  try {
+    const r = await fetch(url, { headers: { Authorization: 'Bearer ' + key } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const ids = (await r.json()).chat_ids || [];
+    return ids.map(String).filter(id => id !== String(process.env.TELEGRAM_CHAT_ID));
+  } catch (e) { console.error('Could not read the subscriber list:', e.message); return []; }
 }
 
 // ---------- main ----------
@@ -695,6 +707,18 @@ if (DRY) {
     catch (err) { console.error(err.message); }
   }
   console.log(`Sent ${messages.length} message(s) with ${jobs.length} job(s).`);
+
+  // Same alert to approved users. Best effort: a user who blocked the bot never affects your alert or the saved state.
+  const subs = await subscribers();
+  let okSubs = 0;
+  for (const chat of subs) {
+    try {
+      for (const m of messages) { await sendTelegram(m.text, chat); await sleep(400); }
+      if (jobs.length && existsSync(excelFile)) await sendTelegramFile(excelFile, `📊 ${jobs.length} job(s) · ${fmtDate(today)}/${today.slice(0, 4)}`, chat).catch(() => {});
+      okSubs++;
+    } catch (err) { console.error(`Subscriber ${chat}: ${err.message}`); }
+  }
+  if (subs.length) console.log(`Also sent to ${okSubs}/${subs.length} approved user(s).`);
 }
 save();
 if (report.errors.length) console.error('Problems:', report.errors.join(' | '));

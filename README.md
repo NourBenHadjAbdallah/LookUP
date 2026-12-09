@@ -55,6 +55,38 @@ Sent right after the message: `jobs-YYYY-MM-DD.xlsx`
 3. **GitHub secrets:** repository → *Settings* → *Secrets and variables* → *Actions* → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 4. **Test:** *Actions* tab → **Daily job alert** → **Run workflow**. From then on it runs by itself every day at 07:00.
 
+## Approve new users (optional, always-on bot)
+The `worker/` folder is a small bot that runs all the time on Cloudflare Workers (free plan). With it:
+- When someone opens your bot and presses **Start**, you get a message with **✅ Approve / ❌ Refuse** buttons, right away.
+- Approved people get the same daily alert and Excel file as you. They can send `/stop` to unsubscribe.
+- In your chat with the bot you get two buttons: **👥 Users** (everyone who joined, with their status and a 🚫 Remove button) and **🆕 Requests** (people waiting for approval).
+- Everyone gets **your** alert (your job types, Tunisia + remote). It isn't personalized per person.
+
+**Setup (once, ~10 minutes; needs a free Cloudflare account):**
+1. In PowerShell, inside the `worker` folder:
+   ```
+   npm install
+   npx wrangler login
+   npx wrangler kv namespace create USERS
+   ```
+   Paste the `id` it prints into `worker/wrangler.toml` (replace `PASTE_THE_KV_ID_HERE`).
+2. Make two random passwords (any long random text): one **webhook secret**, one **API key**. Then set the four secrets (each command asks for the value):
+   ```
+   npx wrangler secret put BOT_TOKEN
+   npx wrangler secret put ADMIN_CHAT_ID
+   npx wrangler secret put WEBHOOK_SECRET
+   npx wrangler secret put API_KEY
+   ```
+   `BOT_TOKEN` = your bot token · `ADMIN_CHAT_ID` = your chat ID (same as `TELEGRAM_CHAT_ID`).
+3. `npx wrangler deploy` → it prints your worker address, like `https://lookup-job-bot.<name>.workers.dev`.
+4. Add `WEBHOOK_SECRET=...` (the same one) to the `.env` file in the main folder, then, still in the `worker` folder: `node set-webhook.mjs https://lookup-job-bot.<name>.workers.dev`
+5. On GitHub → *Settings → Secrets and variables → Actions*, add:
+   - `SUBSCRIBERS_URL` = `https://lookup-job-bot.<name>.workers.dev/subscribers`
+   - `SUBSCRIBERS_KEY` = the API key from step 2
+6. Open your bot in Telegram and send `/start`: the **👥 Users** and **🆕 Requests** buttons appear. Share the bot link (`t.me/<bot username>`) with people.
+
+Good to know: once the webhook is set, `node get-chat-id.mjs` no longer works (Telegram sends updates to the worker instead). Without steps 5, the daily alert keeps going only to you. Test the bot logic offline with `node test.mjs` in `worker/`.
+
 ## Run it on your PC (optional)
 ```
 npm install

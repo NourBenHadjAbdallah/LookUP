@@ -1,0 +1,12 @@
+# LookUP bot (always on). Setup steps: see README.md, section "Approve new users".
+name = "lookup-job-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Created with:  npx wrangler kv namespace create USERS   (paste the id it prints below)
+[[kv_namespaces]]
+binding = "USERS"
+id = "PASTE_THE_KV_ID_HERE"
+
+# Secrets (never in this file), set with:  npx wrangler secret put <NAME>
+#   BOT_TOKEN, ADMIN_CHAT_ID, WEBHOOK_SECRET, API_KEY

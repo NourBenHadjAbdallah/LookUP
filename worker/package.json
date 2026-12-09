@@ -1,0 +1,13 @@
+{
+  "name": "lookup-job-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "test": "node test.mjs",
+    "webhook": "node set-webhook.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

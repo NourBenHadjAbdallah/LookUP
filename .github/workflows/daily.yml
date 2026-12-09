@@ -32,6 +32,9 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Optional: approved users from the always-on bot (worker/). Empty = only you get the alert.
+          SUBSCRIBERS_URL: ${{ secrets.SUBSCRIBERS_URL }}
+          SUBSCRIBERS_KEY: ${{ secrets.SUBSCRIBERS_KEY }}
         run: node digest.mjs
 
       # Backup copy of the day's Excel file, downloadable from the run page for 90 days.
