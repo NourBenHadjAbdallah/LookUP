@@ -55,6 +55,13 @@ Sent right after the message: `jobs-YYYY-MM-DD.xlsx`
 3. **GitHub secrets:** repository → *Settings* → *Secrets and variables* → *Actions* → add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 4. **Test:** *Actions* tab → **Daily job alert** → **Run workflow**. From then on it runs by itself every day at 07:00.
 
+## Search now, from Telegram (no waiting for 07:00)
+In the bot (needs the always-on bot below and a `GH_TOKEN`):
+- **🔎 Search** (you and approved users): pick a job type from the list (Cybersecurity, Pentest, SOC, GRC, Blockchain, Solidity, Web, React/Node, Java, Python, Cloud, Network, IT support, Internships/PFE, Remote). Nobody types search words, so there are no typing errors. The bot runs the search on GitHub right away and sends **every job open now** for that type (old and new), with an Excel file, in about 5 minutes. Results go only to the person who searched, and the daily alert is not affected. One search per person every 3 minutes (you have no limit, and only you can still type `/search words`).
+- **⚡ New jobs now** (only you): the normal alert immediately, to you and approved users, as if it were 07:00 (only jobs never sent before).
+
+Setup: create a GitHub token at *GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token*. Under **Repository access** choose *Only select repositories → LookUP*. Under **Permissions → Actions** choose *Read and write*. Then in the `worker` folder run `npx wrangler secret put GH_TOKEN` and paste it.
+
 ## Approve new users (optional, always-on bot)
 The `worker/` folder is a small bot that runs all the time on Cloudflare Workers (free plan). With it:
 - When someone opens your bot and presses **Start**, you get a message with **✅ Approve / ❌ Refuse** buttons, right away.

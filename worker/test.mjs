@@ -4,13 +4,18 @@ import worker from './src/index.js';
 
 const store = new Map();
 const KV = {
+  async delete(k) { store.delete(k); },
   async get(k, type) { const v = store.get(k); return v ? (type === 'json' ? JSON.parse(v.value) : v.value) : null; },
   async put(k, value, opts = {}) { store.set(k, { value, metadata: opts.metadata }); },
   async list({ prefix }) { return { keys: [...store].filter(([k]) => k.startsWith(prefix)).map(([name, v]) => ({ name, metadata: v.metadata })), list_complete: true }; },
 };
-const env = { BOT_TOKEN: 'T', ADMIN_CHAT_ID: '100', WEBHOOK_SECRET: 'whsec', API_KEY: 'apikey', USERS: KV };
+const env = { BOT_TOKEN: 'T', ADMIN_CHAT_ID: '100', WEBHOOK_SECRET: 'whsec', API_KEY: 'apikey', USERS: KV, GH_TOKEN: 'gh', GH_REPO: 'me/LookUP' };
 const sent = [];
-globalThis.fetch = async (url, init) => { sent.push({ method: url.split('/').pop(), ...JSON.parse(init.body) }); return new Response(JSON.stringify({ ok: true, result: {} })); };
+const dispatches = [];
+globalThis.fetch = async (url, init) => {
+  if (url.startsWith('https://api.github.com/')) { dispatches.push({ url, auth: init.headers.Authorization, ...JSON.parse(init.body) }); return new Response(null, { status: 204 }); }
+  sent.push({ method: url.split('/').pop(), ...JSON.parse(init.body) }); return new Response(JSON.stringify({ ok: true, result: {} }));
+};
 
 const post = (update, secret = 'whsec') => worker.fetch(new Request('https://x/telegram', { method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': secret }, body: JSON.stringify(update) }), env);
 const msg = (id, text, first = 'Amine') => ({ message: { chat: { id, type: 'private' }, from: { id, first_name: first, username: 'amine_' + id }, text } });
@@ -68,4 +73,67 @@ assert.deepEqual((await (await subs('apikey')).json()).chat_ids, []);
 sent.length = 0; await post(msg(500, '/start', '<b>x</b>'));
 assert.ok(sent.find(s => s.chat_id === '100').text.includes('&lt;b&gt;x&lt;/b&gt;'));
 
+// ---- search and "new jobs now" ----
+const textTo = id => sent.filter(s => s.chat_id === id).map(s => s.text).join(' | ');
+await post(msg(600, '/start', 'Rim')); await post(press(100, 'approve:600'));
+assert.equal(sent.find(s => s.chat_id === '600' && /You're in/.test(s.text)).reply_markup.keyboard[0][0].text, '🔎 Search');
+// button → list of searches (no typing option)
+sent.length = 0; await post(msg(600, '🔎 Search', 'Rim'));
+const listMsg = sent.find(s => s.chat_id === '600');
+assert.match(listMsg.text, /Pick one/);
+const allBtns = listMsg.reply_markup.inline_keyboard.flat();
+assert.ok(allBtns.some(b => b.callback_data === 'q:pentest') && allBtns.some(b => b.callback_data === 'q:cloud'));
+assert.ok(!allBtns.some(b => /type/i.test(b.text) || b.callback_data === 'q:_type'));
+assert.ok(allBtns.every(b => Buffer.byteLength(b.callback_data) <= 64));
+// a user typing words or "/search words" gets the list, never a search
+sent.length = 0; await post(msg(600, 'pentest stage', 'Rim')); await post(msg(600, '/search solidity', 'Rim'));
+assert.equal(dispatches.length, 0);
+assert.match(textTo('600'), /Pick one/);
+await post(press(600, 'q:_type')); assert.equal(dispatches.length, 0);
+// picking from the list starts the search
+sent.length = 0; await post(press(600, 'q:cloud'));
+assert.equal(dispatches.length, 1);
+assert.deepEqual(dispatches[0].inputs, { search: 'cloud|aws|azure|gcp|kubernetes', chat_id: '600', label: '☁️ Cloud / cloud security' });
+assert.equal(dispatches[0].ref, 'main'); assert.ok(dispatches[0].url.endsWith('me/LookUP/actions/workflows/daily.yml/dispatches'));
+assert.match(textTo('600'), /Searching every open job/);
+// cooldown for normal users
+sent.length = 0; await post(press(600, 'q:python'));
+assert.equal(dispatches.length, 1); assert.match(textTo('600'), /One search every 3 minutes/);
+// a plain message after a finished search is not a search
+sent.length = 0; await post(msg(600, 'hello', 'Rim'));
+assert.equal(dispatches.length, 1); assert.match(textTo('600'), /subscribed/);
+// dangerous characters are stripped; too short refused
+await post(msg(100, '/search a'));
+assert.equal(dispatches.length, 1);
+await post(msg(100, '/search sol"idity$(rm) <b>'));
+assert.equal(dispatches.at(-1).inputs.search, 'sol idity (rm) b');
+// admin has no cooldown and gets the New jobs now button
+await post(msg(100, '/search soc')); assert.equal(dispatches.at(-1).inputs.search, 'soc');
+sent.length = 0; await post(msg(100, '⚡ New jobs now'));
+assert.deepEqual(dispatches.at(-1).inputs, {}); assert.match(textTo('100'), /Looking for new jobs now/);
+// pending / non-approved users cannot search
+const before = dispatches.length;
+await post(msg(700, '/start', 'Zed')); await post(msg(700, '/search soc', 'Zed'));
+assert.equal(dispatches.length, before);
+// normal users cannot press New jobs now
+await post(msg(600, '⚡ New jobs now', 'Rim')); assert.equal(dispatches.length, before);
+
 console.log('✅ all bot tests passed');
+
+// ---- picking a search from the list ----
+store.delete('cool:600');
+await post(press(600, 'q:soc'));
+assert.deepEqual(dispatches.at(-1).inputs, { search: 'soc|siem|blue team|threat', chat_id: '600', label: '🛡️ SOC / blue team' });
+const n = dispatches.length;
+await post(press(600, 'q:cyber')); // cooldown
+assert.equal(dispatches.length, n);
+await post(press(700, 'q:cyber')); // pending user
+assert.equal(dispatches.length, n);
+await post(press(100, 'q:nope')); // unknown preset
+assert.equal(dispatches.length, n);
+await post(press(100, 'q:chain'));
+assert.equal(dispatches.at(-1).inputs.label, '⛓️ Blockchain / Web3');
+// typed words can't inject the OR separator
+await post(msg(100, '/search a|b|cc'));
+assert.equal(dispatches.at(-1).inputs.search, 'a b cc');
+console.log('✅ list search tests passed');

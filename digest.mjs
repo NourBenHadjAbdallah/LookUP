@@ -61,6 +61,27 @@ const has = (foldedText, pattern) => {
   return foldedText.includes(' ' + p + (pattern.endsWith(' ') ? ' ' : ''));
 };
 
+// ---------- on-demand search (from the Telegram bot) ----------
+// SEARCH="words" REPLY_CHAT=<chat id>: looks at every job open now (not only new ones), keeps those
+// containing the words, sends them only to that chat, and saves nothing (the daily alert is untouched).
+// "a b" = a AND b; "a b|c" = (a AND b) OR c. Words of 4 letters or less match whole words only ("soc" ≠ "societe", "siem" ≠ "siemens").
+const SEARCH = String(process.env.SEARCH || '').replace(/[<>]/g, ' ').trim().slice(0, 120);
+const SEARCH_GROUPS = SEARCH ? SEARCH.split('|')
+  .map(g => fold(g).trim().split(' ').filter(w => w.length >= 2).map(w => w.length <= 4 ? w + ' ' : w))
+  .filter(g => g.length) : [];
+const SEARCH_LABEL = SEARCH.split('|').map(s => s.trim()).filter(Boolean).join(' or ');
+if (SEARCH) {
+  if (!SEARCH_GROUPS.length) { console.error('Search words are too short.'); process.exit(1); }
+  process.env.NO_SAVE = '1';
+  if (process.env.REPLY_CHAT) process.env.TELEGRAM_CHAT_ID = process.env.REPLY_CHAT;
+  // An extra job type made of the search words, so sources that only open matching titles also open these.
+  CONFIG.categories = { 'Search results': { weight: 99, title: [...new Set(SEARCH_GROUPS.flat())] }, ...CONFIG.categories };
+}
+const matchesSearch = j => {
+  const t = fold([j.title, j.company, j.location, j.text].join(' ')) + ' ';
+  return SEARCH_GROUPS.some(g => g.every(w => has(t, w)));
+};
+
 async function get(url) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 25000);
@@ -493,7 +514,7 @@ async function keejob(state, report) {
 
 // ---------- message ----------
 
-const CAT_ICON = { 'Cybersecurity': '🔐', 'Blockchain / Web3': '⛓️', 'Web development': '💻', 'Network / Systems': '🌐', 'IT support / Helpdesk': '🛠️' };
+const CAT_ICON = { 'Search results': '🔎', 'Cybersecurity': '🔐', 'Blockchain / Web3': '⛓️', 'Web development': '💻', 'Network / Systems': '🌐', 'IT support / Helpdesk': '🛠️' };
 const CAT_ORDER = Object.keys(CONFIG.categories);
 function stars(s) { return s >= 70 ? '⭐⭐⭐' : s >= 55 ? '⭐⭐' : '⭐'; }
 function fmtDate(d) { return d ? d.slice(8, 10) + '/' + d.slice(5, 7) : ''; }
@@ -503,7 +524,10 @@ function buildMessages(jobs, closing, report) {
   const lines = []; // { text, keys } — keys = jobs carried by that piece of text
   const groups = groupJobs(jobs);
   const summary = groups.map(g => `${CAT_ICON[g.name] || '•'} ${g.name}: ${g.jobs.length}`).join('\n');
-  const head = `🇹🇳 <b>Job alert · ${fmtDate(today)}/${today.slice(0, 4)}</b>\n` + (FIRST_RUN
+  const head = SEARCH
+    ? `🔎 <b>Search: ${esc(process.env.SEARCH_NAME || SEARCH_LABEL)}</b>\n` + (jobs.length ? `${jobs.length} matching job${jobs.length > 1 ? 's' : ''} open right now (old and new).` : 'No open job matches these words right now. Try fewer or other words.') +
+      (summary ? '\n\n' + summary : '') + (jobs.length ? '\n\n📎 The Excel file follows.' : '')
+    : `🇹🇳 <b>Job alert · ${fmtDate(today)}/${today.slice(0, 4)}</b>\n` + (FIRST_RUN
     ? `👋 First run: here are the ${jobs.length} best matching jobs open right now. From tomorrow you'll only get new ones, never the same job twice.`
     : jobs.length ? `${jobs.length} new matching job${jobs.length > 1 ? 's' : ''} today` : 'No new matching jobs today.') +
     (summary ? '\n\n' + summary : '') + (jobs.length ? '\n\n📎 The Excel file with all of them follows.' : '');
@@ -618,8 +642,8 @@ async function subscribers() {
 
 // ---------- main ----------
 
-const state = loadState();
-const FIRST_RUN = state.tanitjobs.length === 0 && Object.keys(state.keejob).length === 0 && Object.keys(state.other).length === 0 && Object.keys(state.sent).length === 0;
+const state = SEARCH ? { tanitjobs: [], keejob: {}, other: {}, sent: {} } : loadState(); // search: every open job
+const FIRST_RUN = !SEARCH && state.tanitjobs.length === 0 && Object.keys(state.keejob).length === 0 && Object.keys(state.other).length === 0 && Object.keys(state.sent).length === 0;
 const report = { errors: [] };
 let jobs = [];
 for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob], ['TunisieTravail', tunisieTravail], ['PFEbooks', pfebooks], ['Hi-Talents', hiTalents], ['Remote boards', remoteBoards], ['Jobright', jobright]]) {
@@ -641,7 +665,7 @@ if (process.env.DEBUG === '1') {
 }
 jobs = jobs.filter(j => j.years == null || j.years <= CONFIG.maxYearsExperience)
   .map(j => ({ ...j, ...score(j) }))
-  .filter(j => j.score >= CONFIG.minScore)
+  .filter(j => SEARCH ? matchesSearch(j) : j.score >= CONFIG.minScore)
   .map(j => ({ ...j, fp: fingerprint(j) }))
   .sort((a, b) => b.score - a.score);
 
@@ -662,7 +686,7 @@ const maxRemote = CONFIG.maxRemoteAbroadPerDay ?? 10;
 const maxJobright = CONFIG.jobright?.maxPerDay ?? 10;
 let remoteAbroad = 0, jobrightN = 0;
 jobs = jobs.filter(j => j.inTunisia || (j.anyCountry ? ++jobrightN <= maxJobright : ++remoteAbroad <= maxRemote));
-const limit = FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage;
+const limit = SEARCH ? (CONFIG.searchMaxJobs ?? 30) : FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage;
 report.overLimit = Math.max(0, jobs.length - limit) + Math.max(0, remoteAbroad - maxRemote) + Math.max(0, jobrightN - maxJobright);
 jobs = jobs.slice(0, limit);
 
@@ -709,7 +733,7 @@ if (DRY) {
   console.log(`Sent ${messages.length} message(s) with ${jobs.length} job(s).`);
 
   // Same alert to approved users. Best effort: a user who blocked the bot never affects your alert or the saved state.
-  const subs = await subscribers();
+  const subs = SEARCH ? [] : await subscribers(); // a search goes only to the person who asked
   let okSubs = 0;
   for (const chat of subs) {
     try {

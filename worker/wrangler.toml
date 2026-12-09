@@ -6,7 +6,11 @@ compatibility_date = "2026-11-01"
 # Created with:  npx wrangler kv namespace create USERS   (paste the id it prints below)
 [[kv_namespaces]]
 binding = "USERS"
-id = "PASTE_THE_KV_ID_HERE"
+id = "2343a128b1314664951a165b8b7cc530"
+
+[vars]
+# The GitHub repository whose workflow the Search / New jobs now buttons start.
+GH_REPO = "NourBenHadjAbdallah/LookUP"
 
 # Secrets (never in this file), set with:  npx wrangler secret put <NAME>
-#   BOT_TOKEN, ADMIN_CHAT_ID, WEBHOOK_SECRET, API_KEY
+#   BOT_TOKEN, ADMIN_CHAT_ID, WEBHOOK_SECRET, API_KEY, GH_TOKEN
