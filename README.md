@@ -13,10 +13,14 @@ Every morning at **07:00 (Tunisia time)** you get a Telegram message with **new*
 | PFEbooks | job sitemaps + job data on each page | Tunisian **PFE subjects** |
 | Hi-Talents | sitemap + job data on each page (max 80 pages a day) | Tunisian **internships** |
 | Remotive, RemoteOK, Himalayas, Jobicy | official free public APIs | remote jobs worldwide |
+| Jobright.ai | its public job listing pages (allowed by its robots.txt) | **US jobs**, on-site or remote, any country accepted |
 
 Tanitjobs refuses requests from GitHub's servers (HTTP 403), so on GitHub it shows as "failed". Use Tanitjobs' own free email alert ("Créer une alerte" on tanitjobs.com), or run the script on your PC, where it works.
 
 **Location rule:** jobs in Tunisia are kept; a job **outside Tunisia is kept only if it is remote _and_ open to someone living in Tunisia** (worldwide, anywhere, EMEA, Africa, MENA, or a country list that includes Tunisia). "US only", "UK only", "Europe only" jobs are skipped.
+**Exception: Jobright.** Its jobs are kept whatever the country (mostly the US), marked 🇺🇸 with the city and on-site / hybrid / remote. Turn it off with `"enabled": false` under `jobright` in `config.json`.
+
+**Jobright "hidden jobs":** jobright shows these only inside a logged-in account, and its robots.txt forbids bots from reading those pages, so the bot can't fetch them. If a public listing ever marks a job as hidden, it gets a 🕵️ tag. For the real hidden-jobs feed, use jobright's own email alerts.
 
 **Not included:**
 - **LinkedIn:** LinkedIn forbids automated reading of its site (robots.txt and its user agreement), and accounts get restricted for it. Use LinkedIn's own **Job Alerts** instead (search a job → *Set alert*, choose daily, in the app or by email).
@@ -30,7 +34,7 @@ Tanitjobs refuses requests from GitHub's servers (HTTP 403), so on GitHub it sho
 - Each job: ⭐ to ⭐⭐⭐, title, company, place (🏠 remote/hybrid in Tunisia, 🌍 remote abroad), contract/pay, closing date, why it matches, link.
 - Stars come from: the field, internship / PFE / junior level, your skills (Spring Boot, Java, Python, Solidity, Power BI…), and location (Sousse area and remote rank higher).
 - Skipped: senior / lead / manager titles, sales titles, and jobs asking more than 2 years of experience.
-- At most 10 remote jobs from abroad per day, so Tunisian jobs are never crowded out.
+- At most 10 remote jobs from abroad per day, plus at most 10 Jobright jobs (`jobright.maxPerDay`), so Tunisian jobs are never crowded out.
 
 ## The Excel file
 Sent right after the message: `jobs-YYYY-MM-DD.xlsx`
@@ -66,6 +70,7 @@ Edit `config.json` (you can do it in the browser on GitHub):
 - `maxYearsExperience`, `minScore`, `maxJobsPerMessage`, `maxRemoteAbroadPerDay`, `closingSoonDays`
 - `firstRunDays`, `firstRunMaxJobs`: the very first message
 - `keejobKeywords`: what to search on Keejob
+- `jobright.pages`: which jobright listing pages to read (each shows its ~16-20 newest jobs) · `jobright.maxPerDay`
 
 To start over with a fresh "first run" list, delete `state/seen.json` in the repository.
 

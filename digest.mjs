@@ -343,6 +343,56 @@ async function remoteBoards(state, report) {
   return out;
 }
 
+// ---------- jobright.ai: US jobs (any country is fine for this source) ----------
+// Reads only jobright's public listing pages (allowed by its robots.txt); never /api/ or logged-in pages.
+// Each page shows its 16-20 newest jobs; the job data is embedded in the page (__NEXT_DATA__).
+async function jobright(state, report) {
+  const cfg = CONFIG.jobright || {};
+  if (cfg.enabled === false) return [];
+  const out = []; let pagesOk = 0;
+  for (const path of cfg.pages || []) {
+    let list;
+    try {
+      await sleep(PAUSE_MS);
+      const html = await get('https://jobright.ai' + path);
+      const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+      if (!m) throw new Error('no job data on page');
+      const pp = JSON.parse(m[1]).props?.pageProps || {};
+      list = pp.jobList || pp.defaultData || [];
+      pagesOk++;
+    } catch (e) { report.errors.push(`Jobright ${path}: ${e.message}`); continue; }
+    for (const x of list) {
+      const j = x.jobResult || {}, c = x.companyResult || {};
+      if (!j.jobId || !j.jobTitle) continue;
+      const key = 'jobright:' + j.jobId;
+      if (seenOther(state, key)) continue;
+      markOther(state, key);
+      if (/senior|lead|staff|principal|director|executive|manager/i.test(j.jobSeniority || '')) continue;
+      const category = classify(j.jobTitle);
+      if (!category) continue;
+      const level = j.jobSeniority || '';
+      const junior = /intern|entry|new grad/i.test(level);
+      const remote = /remote/i.test(j.workModel || '') || j.isRemote === true;
+      const hidden = String(j.isHiddenJob) === '1' || j.isHiddenJob === true || (j.recommendationTags || []).some(t => /hidden/i.test(t));
+      const text = [j.jobSummary, ...(j.coreResponsibilities || []), ...(j.requirements || [])].filter(v => typeof v === 'string').join(' ');
+      out.push({
+        source: 'Jobright', key, url: (j.url || `https://jobright.ai/jobs/info/${j.jobId}`).replace(/\?utm_source=\d+$/, ''),
+        title: junior && !/intern|junior|entry|stagiaire/i.test(j.jobTitle) ? `${j.jobTitle} (${/intern/i.test(level) ? 'internship' : 'entry level'})` : j.jobTitle,
+        category, company: c.companyName || '',
+        location: `${!j.jobLocation || /united states|usa|, [A-Z]{2}$/.test(j.jobLocation) ? '🇺🇸' : '🌍'} ${j.jobLocation || 'United States'} · ${j.workModel || (remote ? 'Remote' : 'Onsite')}` + (hidden ? ' · 🕵️ hidden job' : ''),
+        remote, inTunisia: false, anyCountry: true,
+        contract: [j.employmentType, j.salaryDesc].filter(Boolean).join(' · '),
+        validThrough: null, text: text.slice(0, 6000),
+        years: j.minYearsOfExperience != null && j.minYearsOfExperience !== '' ? Number(j.minYearsOfExperience) : yearsRequired(text),
+        date: (j.publishTime || '').slice(0, 10),
+      });
+    }
+  }
+  if (!pagesOk && (cfg.pages || []).length) throw new Error('all pages failed');
+  report.jobright = { new: out.length };
+  return out;
+}
+
 // ---------- sources ----------
 
 async function tanitjobs(state, report) {
@@ -460,7 +510,7 @@ function buildMessages(jobs, closing, report) {
   for (const g of groups) {
     lines.push({ text: `━━━━━━━━━━\n${CAT_ICON[g.name] || '•'} <b>${esc(g.name.toUpperCase())}</b> (${g.jobs.length})`, keys: [] });
     for (const j of g.jobs) {
-      const where = j.remote ? (j.inTunisia ? '🏠 Remote / hybrid' : '🌍 Remote') : j.location;
+      const where = j.anyCountry ? j.location : j.remote ? (j.inTunisia ? '🏠 Remote / hybrid' : '🌍 Remote') : j.location;
       const meta = [j.company, where === j.location ? j.location : [where, !j.remote ? '' : (j.location || '').replace(/^Remote( · )?/, '')].filter(Boolean).join(' · '),
         j.contract, j.validThrough ? 'closes ' + fmtDate(j.validThrough) : ''].filter(Boolean).map(esc).join(' · ');
       lines.push({ text: `${stars(j.score)} <b>${esc(j.title)}</b>\n${meta}\n<i>${j.reasons.length ? esc(j.reasons.join(' · ')) : ''}</i>\n<a href="${esc(j.url)}">Open on ${j.source}</a>`, keys: [j.key] });
@@ -476,6 +526,7 @@ function buildMessages(jobs, closing, report) {
     `TunisieTravail ${r.tunisietravail ? r.tunisietravail.new : 'failed'}`,
     `PFEbooks ${r.pb ? r.pb.new : 'failed'}`, `Hi-Talents ${r.ht ? r.ht.new + (r.ht.opened < r.ht.new ? ` (${r.ht.opened} read today)` : '') : 'failed'}`,
     `remote boards ${r.remote ? remoteN + ' matching' : 'failed'}`,
+    ...(CONFIG.jobright?.enabled === false ? [] : [`Jobright ${r.jobright ? r.jobright.new + ' matching' : 'failed'}`]),
   ].join(' · ');
   const notes = (r.duplicatesSkipped ? ` ${r.duplicatesSkipped} duplicate(s) skipped.` : '') +
     (r.outsideNotRemote ? ` ${r.outsideNotRemote} outside Tunisia and not remote skipped.` : '') +
@@ -559,14 +610,14 @@ const state = loadState();
 const FIRST_RUN = state.tanitjobs.length === 0 && Object.keys(state.keejob).length === 0 && Object.keys(state.other).length === 0 && Object.keys(state.sent).length === 0;
 const report = { errors: [] };
 let jobs = [];
-for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob], ['TunisieTravail', tunisieTravail], ['PFEbooks', pfebooks], ['Hi-Talents', hiTalents], ['Remote boards', remoteBoards]]) {
+for (const [name, fn] of [['Tanitjobs', tanitjobs], ['Keejob', keejob], ['TunisieTravail', tunisieTravail], ['PFEbooks', pfebooks], ['Hi-Talents', hiTalents], ['Remote boards', remoteBoards], ['Jobright', jobright]]) {
   try { jobs = jobs.concat(await fn(state, report)); }
   catch (err) { report.errors.push(`${name}: ${err.message}`); }
 }
 
 // Location rule: a job outside Tunisia is only kept if it is remote.
 const beforeLoc = jobs.length;
-jobs = jobs.filter(j => j.inTunisia || j.remote);
+jobs = jobs.filter(j => j.inTunisia || j.remote || j.anyCountry); // anyCountry: sources where you accept jobs in any country (Jobright)
 report.outsideNotRemote = beforeLoc - jobs.length;
 
 if (process.env.DEBUG === '1') {
@@ -596,10 +647,11 @@ report.duplicatesSkipped = before - jobs.length;
 
 // Keep remote jobs from abroad from crowding out Tunisian ones.
 const maxRemote = CONFIG.maxRemoteAbroadPerDay ?? 10;
-let remoteAbroad = 0;
-jobs = jobs.filter(j => j.inTunisia || ++remoteAbroad <= maxRemote);
+const maxJobright = CONFIG.jobright?.maxPerDay ?? 10;
+let remoteAbroad = 0, jobrightN = 0;
+jobs = jobs.filter(j => j.inTunisia || (j.anyCountry ? ++jobrightN <= maxJobright : ++remoteAbroad <= maxRemote));
 const limit = FIRST_RUN ? FIRST_RUN_MAX : CONFIG.maxJobsPerMessage;
-report.overLimit = Math.max(0, jobs.length - limit) + Math.max(0, remoteAbroad - maxRemote);
+report.overLimit = Math.max(0, jobs.length - limit) + Math.max(0, remoteAbroad - maxRemote) + Math.max(0, jobrightN - maxJobright);
 jobs = jobs.slice(0, limit);
 
 const closing = Object.values(state.sent)

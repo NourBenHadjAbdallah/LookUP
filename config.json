@@ -337,5 +337,29 @@
   ],
   "maxRemoteAbroadPerDay": 10,
   "firstRunDaysBigSites": 7,
-  "maxPagesPerSite": 80
+  "maxPagesPerSite": 80,
+  "jobright": {
+    "_comment": "jobright.ai (US jobs). Any country is accepted for this source. pages: public jobright listing pages to read; each shows its ~16-20 newest jobs.",
+    "enabled": true,
+    "maxPerDay": 10,
+    "pages": [
+      "/jobs/soc-analyst",
+      "/jobs/cyber-security-analyst",
+      "/jobs/cyber-security-engineer",
+      "/jobs/network-security-engineer",
+      "/jobs/cloud-security-engineer",
+      "/jobs/cyber-security-consultant",
+      "/jobs/blockchain-engineer",
+      "/jobs/full-stack-engineer",
+      "/jobs/java-engineer",
+      "/jobs/it-support-specialist",
+      "/jobs/help-desk-technician-desktop-support-technician",
+      "/jobs/network-support-specialist",
+      "/remote-jobs/infrastructure-security",
+      "/remote-jobs/infrastructure-security/cyber-security-analyst",
+      "/remote-jobs/infrastructure-security/cyber-security-engineer",
+      "/remote-jobs/infrastructure-security/cloud-security-engineer",
+      "/remote-jobs/software-engineering"
+    ]
+  }
 }
