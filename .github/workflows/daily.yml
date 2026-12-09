@@ -57,48 +57,14 @@ jobs:
           REPLY_CHAT: ${{ inputs.chat_id }}
           SEARCH_NAME: ${{ inputs.label }}
         run: |
-          if [ -n "$SEARCH" ] && ! printf '%s' "$REPLY_CHAT" | grep -Eq '^-?[0-9]{1,20}
-
-      # Backup copy of the day's Excel file, downloadable from the run page for 90 days.
-      - name: Keep the Excel file
-        if: always() && inputs.search == ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: jobs-excel-${{ github.run_number }}
-          path: out/*.xlsx
-          if-no-files-found: ignore
-          retention-days: 90
-
-      # Runs even if sending failed halfway: the jobs already delivered must be saved,
-      # otherwise tomorrow would send them again.
-      - name: Remember which jobs were already seen and sent
-        if: always() && inputs.search == ''
-        run: |
-          [ -f state/seen.json ] || { echo "No state file written."; exit 0; }
-          git config user.name "job-alert-bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/seen.json
-          if git diff --cached --quiet; then
-            echo "No state change."
-            exit 0
-          fi
-          git commit -m "Update seen jobs ($(date -u +%Y-%m-%d))"
-          for attempt in 1 2 3; do
-            if git push; then exit 0; fi
-            echo "Push failed (attempt $attempt), retrying..."
-            git pull --rebase origin main
-            sleep 5
-          done
-          echo "::error::Could not save state/seen.json; tomorrow's run may repeat today's jobs."
-          exit 1
-; then
+          if [ -n "$SEARCH" ] && ! printf '%s' "$REPLY_CHAT" | grep -Eq '^-?[0-9]{1,20}$'; then
             echo "::error::A search needs a numeric chat_id."; exit 1
           fi
           node digest.mjs
 
       # Backup copy of the day's Excel file, downloadable from the run page for 90 days.
       - name: Keep the Excel file
-        if: always()
+        if: always() && inputs.search == ''
         uses: actions/upload-artifact@v4
         with:
           name: jobs-excel-${{ github.run_number }}
@@ -107,9 +73,9 @@ jobs:
           retention-days: 90
 
       # Runs even if sending failed halfway: the jobs already delivered must be saved,
-      # otherwise tomorrow would send them again.
+      # otherwise tomorrow would send them again. Searches save nothing.
       - name: Remember which jobs were already seen and sent
-        if: always()
+        if: always() && inputs.search == ''
         run: |
           [ -f state/seen.json ] || { echo "No state file written."; exit 0; }
           git config user.name "job-alert-bot"
