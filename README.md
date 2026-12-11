@@ -66,7 +66,8 @@ Setup: create a GitHub token at *GitHub → Settings → Developer settings → 
 The `worker/` folder is a small bot that runs all the time on Cloudflare Workers (free plan). With it:
 - When someone opens your bot and presses **Start**, you get a message with **✅ Approve / ❌ Refuse** buttons, right away.
 - Approved people get the same daily alert and Excel file as you. They can send `/stop` to unsubscribe.
-- In your chat with the bot you get two buttons: **👥 Users** (everyone who joined, with their status and a 🚫 Remove button) and **🆕 Requests** (people waiting for approval).
+- In your chat with the bot you get two buttons: **👥 Users** (everyone who joined, with their status, a 🚫 Remove button for subscribers and a ✅ Add button to bring back anyone removed, refused or stopped) and **🆕 Requests** (people waiting for approval).
+- Someone you removed or refused can press **Start** again: you get the **✅ Approve / ❌ Refuse** buttons again (at most once a day per person), so you always decide.
 - Everyone gets **your** alert (your job types, Tunisia + remote). It isn't personalized per person.
 
 **Setup (once, ~10 minutes; needs a free Cloudflare account):**

@@ -11,6 +11,7 @@ const KV = {
 };
 const env = { BOT_TOKEN: 'T', ADMIN_CHAT_ID: '100', WEBHOOK_SECRET: 'whsec', API_KEY: 'apikey', USERS: KV, GH_TOKEN: 'gh', GH_REPO: 'me/LookUP' };
 const sent = [];
+const getUserStatus = async id => JSON.parse(store.get('user:' + id).value).status;
 const dispatches = [];
 globalThis.fetch = async (url, init) => {
   if (url.startsWith('https://api.github.com/')) { dispatches.push({ url, auth: init.headers.Authorization, ...JSON.parse(init.body) }); return new Response(null, { status: 204 }); }
@@ -49,16 +50,21 @@ assert.ok(sent.some(s => s.method === 'editMessageText' && /Approved/.test(s.tex
 assert.deepEqual((await (await subs('apikey')).json()).chat_ids, ['200']);
 assert.equal((await subs('wrong')).status, 403);
 
-// second user refused → private message, no re-notify on /start
+// second user refused → may ask again once a day, the admin decides
 await post(msg(300, '/start', 'Sami')); await post(press(100, 'refuse:300'));
 sent.length = 0; await post(msg(300, '/start', 'Sami'));
-assert.ok(sent.some(s => /private/.test(s.text)) && !sent.some(s => s.chat_id === '100'));
+const again = sent.find(s => s.chat_id === '100');
+assert.match(again.text, /refused earlier/); assert.equal(again.reply_markup.inline_keyboard[0][0].callback_data, 'approve:300');
+sent.length = 0; await post(msg(300, '/start', 'Sami')); // second try the same day: no new admin message
+assert.ok(!sent.some(s => s.chat_id === '100') && sent.some(s => /already sent/.test(s.text)));
+assert.equal((await getUserStatus('300')), 'refused');
 
 // admin buttons
 sent.length = 0; await post(msg(100, '👥 Users'));
 const list = sent.find(s => s.chat_id === '100');
 assert.match(list.text, /1 subscribed/); assert.match(list.text, /Amine/); assert.match(list.text, /Sami/);
 assert.equal(list.reply_markup.inline_keyboard[0][0].callback_data, 'remove:200');
+assert.ok(list.reply_markup.inline_keyboard.flat().some(b => b.callback_data === 'readd:300'));
 await post(msg(400, '/start', 'Lina'));
 sent.length = 0; await post(msg(100, '🆕 Requests'));
 assert.equal(sent.filter(s => s.chat_id === '100').length, 1); assert.match(sent[0].text, /Lina/);
@@ -68,6 +74,18 @@ await post(msg(200, '/stop'));
 assert.deepEqual((await (await subs('apikey')).json()).chat_ids, []);
 await post(press(100, 'approve:400')); await post(press(100, 'remove:400'));
 assert.deepEqual((await (await subs('apikey')).json()).chat_ids, []);
+// a removed user asks to come back: admin gets Approve/Refuse; approving lets them in
+sent.length = 0; await post(msg(400, '/start', 'Lina'));
+assert.match(sent.find(s => s.chat_id === '100').text, /removed earlier/);
+await post(press(100, 'approve:400'));
+assert.deepEqual((await (await subs('apikey')).json()).chat_ids, ['400']);
+// the admin can add back anyone from 👥 Users without them asking (here: stopped user 200)
+await post(press(100, 'readd:200'));
+assert.deepEqual((await (await subs('apikey')).json()).chat_ids.sort(), ['200', '400']);
+assert.ok(sent.some(s => s.chat_id === '200' && /You're in/.test(s.text)));
+await post(press(100, 'remove:200')); await post(press(100, 'remove:400'));
+// only the admin can press Add
+await post(press(300, 'readd:300')); assert.equal(await getUserStatus('300'), 'refused');
 
 // HTML in names is escaped
 sent.length = 0; await post(msg(500, '/start', '<b>x</b>'));

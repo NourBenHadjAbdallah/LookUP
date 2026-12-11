@@ -173,8 +173,12 @@ async function onMessage(env, msg) {
     await say(env, env.ADMIN_CHAT_ID, `🔁 ${who(u)} wants the job alert again.`, { reply_markup: decisionButtons(id) });
     return say(env, id, '⏳ Request sent again. You\'ll get a message here once it\'s approved.');
   }
-  // refused or removed: don't notify the admin again (no spam)
-  return say(env, id, 'Sorry, this alert is private.');
+  // Refused or removed: they may ask again, and the admin decides. At most one request a day reaches the admin (no spam).
+  if (await env.USERS.get(`asked:${id}`)) return say(env, id, '⏳ Your request was already sent. You\'ll get a message here if it\'s accepted.');
+  await env.USERS.put(`asked:${id}`, '1', { expirationTtl: 86400 });
+  const was = u.status === 'removed' ? 'removed earlier' : 'refused earlier';
+  await say(env, env.ADMIN_CHAT_ID, `🔁 ${who(u)} (${was}) asks to join the job alert again.`, { reply_markup: decisionButtons(id) });
+  return say(env, id, '⏳ Your request was sent. You\'ll get a message here if it\'s accepted.');
 }
 
 async function showRequests(env) {
@@ -193,7 +197,12 @@ async function showUsers(env) {
   const label = { approved: '✅', pending: '⏳', stopped: '🔕', refused: '❌', removed: '🚫' };
   for (const u of users.sort((a, b) => String(b.joined).localeCompare(String(a.joined))).slice(0, 50)) lines.push(`${label[u.status] || '•'} ${who(u)} · ${esc(u.joined)}`);
   if (users.length > 50) lines.push(`…and ${users.length - 50} more.`);
-  const buttons = approved.slice(0, 30).map(u => [{ text: `🚫 Remove ${u.name || u.username || u.id}`.slice(0, 60), callback_data: `remove:${u.id}` }]);
+  // One button per person: remove the subscribed ones, add back anyone else (removed, refused, stopped or waiting).
+  const nameOf = u => u.name || u.username || u.id;
+  const buttons = [
+    ...approved.map(u => [{ text: `🚫 Remove ${nameOf(u)}`.slice(0, 60), callback_data: `remove:${u.id}` }]),
+    ...users.filter(u => u.status !== 'approved').map(u => [{ text: `✅ Add ${nameOf(u)}`.slice(0, 60), callback_data: `readd:${u.id}` }]),
+  ].slice(0, 60);
   return say(env, env.ADMIN_CHAT_ID, lines.join('\n'), buttons.length ? { reply_markup: { inline_keyboard: buttons } } : { reply_markup: ADMIN_KEYBOARD });
 }
 
@@ -219,11 +228,14 @@ async function onCallback(env, cq) {
   if (!u) return done('User not found.');
   const edit = text => tg(env, 'editMessageText', { chat_id: cq.message.chat.id, message_id: cq.message.message_id, text, parse_mode: 'HTML' });
 
-  if (action === 'approve') {
+  if (action === 'approve' || action === 'readd') {
+    if (u.status === 'approved') return done('Already subscribed');
     u.status = 'approved'; u.decided = today(); await putUser(env, u);
+    await env.USERS.delete(`asked:${id}`);
     await say(env, id, '✅ <b>You\'re in!</b> You\'ll get the LookUP job alert every morning at 07:00 (Tunisia time), with an Excel file.\n🔎 Press <b>Search</b> anytime to look for jobs right now. Send /stop to unsubscribe.', { reply_markup: USER_KEYBOARD });
-    await edit(`✅ Approved: ${who(u)}`);
-    return done('Approved');
+    if (action === 'approve') await edit(`✅ Approved: ${who(u)}`);
+    else await say(env, env.ADMIN_CHAT_ID, `✅ Added back: ${who(u)}`);
+    return done(action === 'approve' ? 'Approved' : 'Added back');
   }
   if (action === 'refuse') {
     u.status = 'refused'; u.decided = today(); await putUser(env, u);
